@@ -21,6 +21,7 @@ const KIND = {
   forgot: { 'opt-in': 'Deleted its note on an account that unliked' },
   dreamed: { dream: 'Dreamed' },
   rechecked: { journal: 'Rechecked a journal entry' },
+  consulted: { steward: 'Answered a question from the steward' },
   checked: { mention: 'Checked a claim, then held back', reply: 'Checked a claim, then held back', discussion: 'Checked a claim, then held back' },
 }
 
@@ -52,7 +53,9 @@ export function logHtml(records, origin) {
     const links = [theirs && `<a href="${esc(theirs)}">the post</a>`, own && `<a href="${esc(own)}">${v.kind === 'journaled' ? 'the entry' : 'its reply'}</a>`, note && `<a href="${esc(note)}">${note.startsWith('#') ? 'the dream' : 'the note'}</a>`].filter(Boolean).join(' · ')
     const themes = Array.isArray(v.themes) && v.themes.length ? `<p class="muted">${v.themes.map((t) => esc(t)).join(' · ')}</p>` : ''
     const checks = checksHtml(v.checks)
-    return `<li><p class="muted">${esc(when)} UTC · ${esc(labelOf(v))}${links ? ` · ${links}` : ''}</p>${v.reflection ? `<p>${esc(v.reflection)}</p>` : SILENT.has(v.kind) && !v.note ? '' : `<p class="muted">${esc(v.note || 'No reflection.')}</p>`}${themes}${checks ? `<details><summary>Fact-checked first</summary>${checks}</details>` : ''}</li>`
+    // a question the steward asked and autonomist's answer, both escaped, paragraphs kept
+    const asked = v.question && v.answer ? `<p class="asked"><strong>The question:</strong> ${esc(v.question)}</p><div class="answer">${String(v.answer).split(/\n{2,}/).map((para) => `<p>${esc(para).replace(/\n/g, '<br>')}</p>`).join('')}</div>` : ''
+    return `<li><p class="muted">${esc(when)} UTC · ${esc(labelOf(v))}${links ? ` · ${links}` : ''}</p>${asked}${v.reflection ? `<p>${esc(v.reflection)}</p>` : SILENT.has(v.kind) && !v.note ? '' : `<p class="muted">${esc(v.note || 'No reflection.')}</p>`}${themes}${checks ? `<details><summary>Fact-checked first</summary>${checks}</details>` : ''}</li>`
   }).join('')}</ul>`
 }
 

@@ -18,6 +18,7 @@ import { runDream } from './dream.js'
 import { recheckEntries } from './journal.js'
 import { runDigest } from './digest.js'
 import { maybeDryRun, scheduledDry } from './dry.js'
+import { maybeConsult } from './consult.js'
 import { sendNewsletter } from '../newsletter.js'
 import { runWiki } from './wiki.js'
 import { setting } from '../limits.js'
@@ -66,6 +67,8 @@ export async function runBot(env, event, { pdsFetch, create } = {}) {
     await step('sweep', () => sweep(api, kv, setting(env.BOT_SWEEP_PER_TICK, 8, { min: 0, max: 40 }), now.getTime()))
     // a dry run someone asked for (the steward's page, or scripts/dry-run.mjs): after the real work, never instead of it
     await step('dry-run', async () => maybeDryRun({ env, kv, api, model, now, shell: await shell() }))
+    // a question the steward put to it (scripts/consult.mjs), answered in its public run journal
+    await step('consult', () => maybeConsult({ env, kv, api, model, now }))
   }
   if (hourly) {
     const follows = await kv.get('bot:follows', 'json')

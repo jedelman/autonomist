@@ -52,6 +52,9 @@ export async function writeLog(api, entry) {
       ...(entry.subject?.uri ? { subject: { uri: entry.subject.uri, ...(entry.subject.cid ? { cid: entry.subject.cid } : {}) } } : {}),
       ...(entry.source ? { source: String(entry.source).slice(0, 500) } : {}),
       ...(entry.result ? { result: String(entry.result) } : {}),
+      // a question the steward put to it, and its answer (consult.js): both public
+      ...(entry.question ? { question: String(entry.question).slice(0, 2000) } : {}),
+      ...(entry.answer ? { answer: String(entry.answer).slice(0, 4000) } : {}),
       ...(reflection ? { reflection } : {}),
       ...(themes.length ? { themes } : {}),
       ...(withheld ? { note: 'reflection withheld: it failed the checks' } : {}),

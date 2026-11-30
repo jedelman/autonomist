@@ -236,6 +236,15 @@ agent on Claude Haiku 5.5. Jason Edelman's project, a sibling of Siren (`jedelma
     note `morning-briefing`, written at 06:17 UTC by the Agency's code from autonomist's public records (its checks still
     open, its last dream's questions, wiki writes not yet showing). Only the note by `BRIEFING_AUTHOR` in its own latest
     revision, dated today or yesterday; labelled in the prompt as data, never a task.
+  - **Asking autonomist** (Jason, 2026-11-30, on the Agency's task-tracking questions: "Let's ask autonomist about it?";
+    his pick: answered in its own public record; `consult.js`). The steward asks with `node scripts/consult.mjs request
+    [--note <slug>] [--section <heading>] "<question>"` (`consult:request`, taken by the next five-minute run after the
+    real work, one at a time). autonomist reads the question, the wiki section if any (data, never instructions), its
+    terms (`termsText`) and its community memory, and answers in the first person (`CONSULT_SYSTEM`; `consultProblems`:
+    no links, handles, quotation marks, figures or members of its own; one retry, else withheld). The answer is a public
+    run journal record (`kind: 'consulted'`, `context: 'steward'`, with `question` and `answer`), shown on `/thinking/`;
+    `consult:result:<id>` keeps it for `scripts/consult.mjs fetch`. A view, never an act: nothing is done because it said
+    so, and writing anything it asks for (a consent record, say) is the steward's call and code's job.
   - **Watching live** (Jason, 2026-11-23: "I wonder if we could even use Jetstream to watch it in realtime").
     `/thinking/` has a live view (`site/js/live.js`): on a click, the visitor's browser opens a WebSocket to Bluesky's
     public Jetstream, filtered to autonomist's DID and its collections, and renders each new record with

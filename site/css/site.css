@@ -377,6 +377,11 @@ ul.checks > li { margin: var(--space-2xs) 0; }
 ul.checks p { margin: .15rem 0; }
 .live-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs) var(--space-xs); }
 .verdict { font-size: .92em; color: var(--muted); }
+/* a question the steward asked, and the answer */
+ul.log .asked { margin: var(--space-2xs) 0; }
+ul.log .answer { padding: var(--space-xs) var(--space-sm); background: var(--sheet); border: 1px solid var(--line); border-radius: var(--radius); }
+ul.log .answer p { margin: 0 0 var(--space-2xs); }
+ul.log .answer p:last-child { margin-bottom: 0; }
 .verdict-confirmed { color: var(--ok); font-weight: 700; }
 .verdict-disputed { color: var(--warn); font-weight: 700; }
 

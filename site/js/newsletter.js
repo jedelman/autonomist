@@ -1,6 +1,7 @@
-// The digest by email (worker/newsletter.js): the sign-up form on /newsletter/, and the Confirm button on
-// /newsletter/confirm/. The confirmation token is in the link's #fragment, so it never reaches a server until
-// Confirm is pressed, and is cleared from the address bar once read.
+// The digest and Commons Wire by email (worker/newsletter.js): the sign-up forms on /newsletter/ and /newsletter/wire/
+// (the form's data-list names its list), and the Confirm button on /newsletter/confirm/, which both lists share. The
+// confirmation token is in the link's #fragment, so it never reaches a server until Confirm is pressed, and is cleared
+// from the address bar once read.
 const $ = (id) => document.getElementById(id)
 const say = (el, text, bad = false) => { el.textContent = text || ''; el.classList.toggle('bad', bad) }
 
@@ -13,16 +14,17 @@ async function post(path, body) {
 const signup = $('signup')
 if (signup) {
   const status = $('signup-status')
-  fetch('/api/newsletter').then((r) => r.json()).then((s) => {
+  const list = signup.dataset.list === 'wire' ? 'wire' : 'digest'
+  fetch(`/api/newsletter?list=${list}`).then((r) => r.json()).then((s) => {
     if (s.open) signup.hidden = false
-    else say(status, "The digest by email isn't open yet. Until it is, every digest is on the journal.")
+    else say(status, list === 'wire' ? "Commons Wire by email isn't open yet. Until it is, every issue is on the journal." : "The digest by email isn't open yet. Until it is, every digest is on the journal.")
   }).catch(() => say(status, "Couldn't reach the server. Reload to try again.", true))
   signup.addEventListener('submit', async (e) => {
     e.preventDefault()
     const button = signup.querySelector('button')
     button.disabled = true
     try {
-      const { res, data } = await post('/api/newsletter/subscribe', { email: signup.email.value, website: signup.website.value })
+      const { res, data } = await post('/api/newsletter/subscribe', { email: signup.email.value, website: signup.website.value, list })
       if (!res.ok) return say(status, data.error || "That didn't work.", true)
       signup.hidden = true
       say(status, data.note || 'Check your email for a link to confirm.')

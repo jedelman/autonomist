@@ -14,7 +14,7 @@ const KIND = {
   replied: { mention: 'Answered a mention', reply: 'Replied under its post', discussion: 'Joined a discussion', 'opt-in': 'Asked on an opted-in post' },
   listened: { reply: 'Listened to a reply', discussion: 'Listened to a discussion' },
   asked: { feed: 'Asked on its feed' },
-  journaled: { journal: 'Wrote the journal' },
+  journaled: { journal: 'Wrote the journal', wire: 'Wrote Commons Wire' },
   answered: { chat: 'Answered in the chat' },
   acquainted: { 'opt-in': 'Got to know an account that opted in' },
   reacquainted: { 'opt-in': 'Rewrote its note on an account that opted in' },

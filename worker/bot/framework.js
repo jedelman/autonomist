@@ -36,9 +36,9 @@ export const frameworkSheet = (used = []) => {
   return frameworkOrder(used).map((p, i) => `F${i + 1} · ${p.page}${recent.has(p.text) ? ' (used recently: prefer others)' : ''}\n${p.text}`).join('\n\n')
 }
 
-/** Records the passages a published piece quoted, newest first. */
-export async function markUsed(kv, texts = []) {
+/** Records the passages a published piece quoted, newest first (Commons Wire keeps its own `key`). */
+export async function markUsed(kv, texts = [], key = 'framework:used') {
   if (!texts.length) return
-  const prev = (await kv.get('framework:used', 'json')) || []
-  await kv.put('framework:used', JSON.stringify([...texts, ...prev.filter((t) => !texts.includes(t))].slice(0, 20)))
+  const prev = (await kv.get(key, 'json')) || []
+  await kv.put(key, JSON.stringify([...texts, ...prev.filter((t) => !texts.includes(t))].slice(0, 20)))
 }

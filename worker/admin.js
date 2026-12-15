@@ -11,6 +11,7 @@ import { newCode, inviteKey } from './invites.js'
 import { verifyAccess } from './access.js'
 import { threadKey } from './thread.js'
 import { previewToSteward } from './newsletter.js'
+import { PIPELINES } from './bot/dry.js'
 
 export const adminEnabled = (env) => Boolean(env.ACCESS_TEAM_DOMAIN && env.ACCESS_AUD && env.KV)
 
@@ -75,15 +76,15 @@ export async function adminApi(req, env, path, json, fetchImpl = fetch) {
       if (!a.email?.html) return json({ error: 'That dry run has no email.' }, 404)
       return new Response(a.email.html, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Disposition': `attachment; filename="dry-run-${dry[1]}-email.html"`, 'Cache-Control': 'no-store' } })
     }
-    if (!dry[2]) return json({ ...a, pages: Object.keys(a.pages || {}), email: a.email ? { subject: a.email.subject } : null })
+    if (!dry[2]) return json({ ...a, pages: Object.keys(a.pages || {}), email: a.email ? { subject: a.email.subject } : null, ...(a.wire ? { wire: { ...a.wire, email: a.wire.email ? { subject: a.wire.email.subject } : null } } : {}) })
     const page = a.pages?.[dry[2]]
     if (!page) return json({ error: 'No such page in that dry run.' }, 404)
     return new Response(page, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } })
   }
   if (req.method !== 'POST') return json({ error: 'Not found.' }, 404)
   if (path === '/api/admin/dry-run') {
-    const what = String(body.what || 'digest,questions').split(',').map((x) => x.trim()).filter((x) => ['digest', 'questions', 'dream', 'notes', 'all'].includes(x))
-    if (!what.length) return json({ error: 'Say what to dry-run: digest, questions, dream, notes or all.' }, 400)
+    const what = String(body.what || 'digest,questions').split(',').map((x) => x.trim()).filter((x) => [...PIPELINES, 'all'].includes(x))
+    if (!what.length) return json({ error: `Say what to dry-run: ${PIPELINES.join(', ')} or all.` }, 400)
     await kv.put('dryrun:request', JSON.stringify({ what: what.includes('all') ? 'all' : what.join(','), at: new Date().toISOString(), by: who }), { expirationTtl: 86400 })
     return json({ ok: true, note: 'Requested. The next five-minute run picks it up; a digest takes a few minutes more.' })
   }

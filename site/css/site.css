@@ -300,7 +300,7 @@ body.chat main { max-width: calc(52rem + 2 * var(--gutter)); display: flex; flex
 .digest > .byline { margin: 0 0 var(--space-md); padding-bottom: var(--space-xs); border-bottom: 3px double var(--rule); }
 /* section heads: a rule and a label, as a paper sets them */
 .digest h2 { font-family: var(--display); font-weight: 700; text-transform: uppercase; letter-spacing: .09em; font-size: .9375rem; line-height: 1.2; color: var(--spot-text); margin: var(--space-xl) 0 var(--space-sm); padding-top: var(--space-xs); border-top: 1px solid var(--rule); }
-.digest h2#the-common-threads + p::first-letter { float: left; font-family: var(--display); font-weight: 800; font-size: 4.6em; line-height: .78; margin: .06em .08em 0 0; color: var(--spot); }
+.digest h2#the-common-threads + p::first-letter, .wire h2#what-it-says + p::first-letter { float: left; font-family: var(--display); font-weight: 800; font-size: 4.6em; line-height: .78; margin: .06em .08em 0 0; color: var(--spot); }
 .digest h2[id^="what-we-don"] + ul { list-style: none; padding: var(--space-sm) var(--space-md); background: var(--sheet); border: 1px solid var(--line); border-radius: var(--radius); }
 .digest h2[id^="what-we-don"] + ul li { padding-left: 1.1rem; text-indent: -1.1rem; }
 .digest h2[id^="what-we-don"] + ul li::before { content: "?"; display: inline-block; width: 1.1rem; text-indent: 0; font-family: var(--display); font-weight: 800; color: var(--spot); }

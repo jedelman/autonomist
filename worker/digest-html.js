@@ -107,9 +107,10 @@ export function pullHtml(pull) {
 /**
  * Sets the new parts into the rendered body: threads over time before "The common threads", the pull quote after that
  * section's second paragraph, the power map before "For people organizing". Anything whose place isn't found goes at
- * the end. `h` is how the renderer writes a section's heading (with ids on the page, without in email).
+ * the end. `h` is how the renderer writes a section's heading (with ids on the page, without in email). `at` names the
+ * two sections (id and heading) for a body with other sections: Commons Wire's pull quote goes in "What it says".
  */
-export function assemble(bodyHtml, { trend = '', pull = '', powerMap = '' }, h = (id) => `<h2 id="${id}">`) {
+export function assemble(bodyHtml, { trend = '', pull = '', powerMap = '' }, h = (id) => `<h2 id="${id}">`, { threads = ['the-common-threads', 'The common threads'], organizing = ['for-people-organizing', 'For people organizing'] } = {}) {
   let html = String(bodyHtml)
   const tail = []
   const before = (marker, part) => {
@@ -118,16 +119,16 @@ export function assemble(bodyHtml, { trend = '', pull = '', powerMap = '' }, h =
     if (i < 0) tail.push(part)
     else html = html.slice(0, i) + part + html.slice(i)
   }
-  before(h('the-common-threads', 'The common threads'), trend)
+  before(h(...threads), trend)
   if (pull) {
-    const start = html.indexOf(h('the-common-threads', 'The common threads'))
+    const start = html.indexOf(h(...threads))
     const first = start < 0 ? -1 : html.indexOf('</p>', start)
     const second = first < 0 ? -1 : html.indexOf('</p>', first + 4)
     const next = start < 0 ? -1 : html.indexOf('<h2', start + 4)
     if (second > 0 && (next < 0 || second < next)) html = html.slice(0, second + 4) + '\n' + pull + html.slice(second + 4)
     else tail.push(pull)
   }
-  before(h('for-people-organizing', 'For people organizing'), powerMap)
+  before(h(...organizing), powerMap)
   return html + tail.join('')
 }
 

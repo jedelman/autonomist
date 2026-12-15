@@ -59,6 +59,8 @@ One Cloudflare Worker serves everything at `autonomist.jason-edelman.org`:
 | `/tools/` | public tools that run in the browser: what an asking price means for rent, could we buy it, co-op vs rent vs condo, the federation stress lab |
 | `/results/<id>` | a computation saved from the chat, rendered by code from its inputs |
 | `/about/` | what "public interest" means here, and privacy |
+| `/journal/` | autonomist's writing: the daily digest of what its network shares, and Commons Wire, a weekly synthesis of research and economic analysis on the commons, co-ops, land trusts, housing finance, public money, labor and ownership, read through the Power Explained framework (`worker/bot/`) |
+| `/newsletter/` | each of them by email, as separate lists, double opt-in |
 
 The agent's tools: `underwrite_building`, `listing_pressure`, `compare_member`, `federation_stress` (the
 engine model), `norfolk_parcel` (the City of Norfolk's open data, by address only; never a home's owner
@@ -93,7 +95,8 @@ case-study proposals. Set it up:
    anyway).
 
 The same from a terminal: `node scripts/invites.mjs create --label "who it's for"`, `list`, `revoke`,
-`requests > ~/autonomist-requests.csv` (keep it out of the repository), `proposals`. Local test:
+`requests > ~/autonomist-requests.csv` (keep it out of the repository), `proposals`. Commons Wire's proposed
+sources: `node scripts/wire-sources.mjs list`, `approve <id>`, `reject <id>`. Local test:
 `npm test`; `npx wrangler dev` with a `.dev.vars` holding the three secrets and a KV binding.
 
 ## What else the organizer is meant to do

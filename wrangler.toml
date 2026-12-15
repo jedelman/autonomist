@@ -70,10 +70,24 @@ BOT_DIGEST_ARTICLES = "40"
 # each of the top stories gets its publisher's preview image, stored in autonomist's repository (bot/images.js); 0 turns it off
 BOT_DIGEST_IMAGES = "6"
 BOT_DIGEST_PER_STORY = "6"
+# Commons Wire (worker/bot/wire.js; Jason, 2026-12-15: "Commons-wire specifically should get rolled into autonomist as
+# an additional publication focused on the academic and economic side", and "commons-wire should be an autonomist
+# scheduled task"; then "Weekly is good, and let's stick to just an email newsletter."): once a week, on this UTC weekday
+# (0 is Sunday, 1 Monday), from this UTC hour on, a synthesis of the week's research, after the digest. Off while the
+# hour is empty, as it ships; a dry run (BOT_DRY="wire", or the steward's page) works either way.
+BOT_WIRE_WEEKDAY_UTC = "1"
+BOT_WIRE_HOUR_UTC = ""
+# Items read in all, and at most from one source, spread across sources (the rest of what's on its subjects waits).
+BOT_WIRE_ITEMS = "12"
+BOT_WIRE_PER_SOURCE = "3"
+# (Jason, 2026-12-15: "let's have the run identify new sources as part of its task. Then I can approve.") New sources
+# a run may propose, from the sites what it read points to; each waits for `node scripts/wire-sources.mjs approve`.
+# 0 turns proposing off.
+BOT_WIRE_PROPOSE = "3"
 # Scheduled pipelines that run dry until taken out of this list (dry.js; Jason, 2026-11-25: "produce the artifacts a
 # real run would produce but as test artifacts, never posted"). "digest": the day's digest and its two feed questions
-# become a dry-run artifact on the steward's page instead of being published. Remove it to go live. The digest went
-# live on 2026-11-25 (Jason: "let's run the digest - a real run").
+# become a dry-run artifact on the steward's page instead of being published; "wire": the week's Commons Wire, on its
+# day. Remove it to go live. The digest went live on 2026-11-25 (Jason: "let's run the digest - a real run").
 BOT_DRY = ""
 # The digest by email (worker/newsletter.js; Jason, 2026-11-25: "Let's also use Resend to make this a newsletter"). Off
 # until all three are set: the secret RESEND_API_KEY (`npx wrangler secret put RESEND_API_KEY`), the Resend segment
@@ -84,6 +98,10 @@ NEWSLETTER_FROM = "autonomist <newsletter@send.autonomist.jason-edelman.org>"
 # Sign-ups per visitor per UTC day, and confirmation emails per UTC day for the whole site.
 NEWSLETTER_PER_VISITOR_DAILY = "5"
 NEWSLETTER_CONFIRMS_DAILY = "100"
+# Commons Wire by email (Jason, 2026-12-15: "let's stick to just an email newsletter"): its own Resend segment, its own
+# double opt-in at /newsletter/wire/, the same sender. Off until set: a digest subscriber never gets it without
+# confirming it. Resend keeps one unsubscribe per address for the whole account, so either list's link stops both.
+WIRE_RESEND_SEGMENT_ID = ""
 # The knowledge commons' wiki on Lichen (worker/bot/wiki.js; Jason, 2026-11-25: "I'd like to use this wiki as much as
 # possible for shared information - not for messaging"). autonomist writes its terms page and the claims its
 # fact-checks confirmed, as records in its own repository; at most WIKI_DAILY_WRITES a day. Empty turns it off.

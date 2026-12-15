@@ -86,7 +86,7 @@
     const shown = items.filter(Boolean)
     $('dryruns').replaceChildren(...[head ? el('p', {}, head) : '', ...(shown.length ? shown : [el('p', { class: 'muted' }, 'No dry runs yet.')])])
   }
-  for (const [id, what] of [['dry-digest', 'digest,questions'], ['dry-all', 'all']]) {
+  for (const [id, what] of [['dry-digest', 'digest,questions'], ['dry-wire', 'wire'], ['dry-all', 'all']]) {
     $(id).addEventListener('click', async () => { try { const out = await api('dry-run', { what }); say(out.note); loadDry() } catch (e) { say(e.message, true) } })
   }
 

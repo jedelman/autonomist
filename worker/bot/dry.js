@@ -15,20 +15,22 @@
 //
 // Two ways in: a request (`dryrun:request`, from the steward's page or the script), picked up by the next five-minute
 // run; and BOT_DRY, which turns a scheduled pipeline into a daily dry run until it's taken out ("digest": the 13:07
-// digest and its two feed questions become an artifact instead of being published).
+// digest and its two feed questions become an artifact instead of being published; "wire": the week's Commons Wire,
+// its email and the sources it would propose).
 import { runDigest } from './digest.js'
+import { runWire } from './wire.js'
 import { runQuestion } from './questions.js'
 import { runDream } from './dream.js'
 import { foldMemory } from './log.js'
 import { runAcquaint } from './acquaint.js'
 import { COLLECTION } from './journal.js'
 import { entryHtml, fillShell } from '../journal-pages.js'
-import { digestEmail, queueKey } from '../newsletter.js'
+import { digestEmail, wireEmail, queueKey } from '../newsletter.js'
 
-export const PIPELINES = ['digest', 'questions', 'dream', 'notes']
+export const PIPELINES = ['digest', 'questions', 'dream', 'notes', 'wire']
 
 // Keys a dry run must not see, or it would stop where the real bot already finished today.
-const HIDE = /^(journal:(done|pending|lock|attempts|announce|announce-claim|posted):|dream:done:|question:\d|questions:stories:|digest:day:|bot:dream:unfolded$|answered:|newsletter:)/
+const HIDE = /^(journal:(done|pending|lock|attempts|announce|announce-claim|posted):|wire:(done|pending|lock|attempts|failed|notes|newsletter):|dream:done:|question:\d|questions:stories:|digest:day:|bot:dream:unfolded$|answered:|newsletter:)/
 // Writes that must reach the real KV: the daily search count (the cap holds across dry and real runs).
 const THROUGH = /^bot:searches:/
 
@@ -135,6 +137,8 @@ export async function runDry({ env, kv, api, model, what = 'digest,questions', n
   }
   // every opted-in person's note as if a week had passed, so each is written; nothing is deleted in a dry run
   if (wants.has('notes')) await step('notes', () => runAcquaint({ env, kv: dkv, api: dapi, model, now: now.getTime() + 8 * 86400_000, fetch: f }))
+  // the week's Commons Wire, whatever its weekday and hour (and whether or not it's switched on)
+  if (wants.has('wire')) await step('wire', () => runWire({ env, kv: dkv, api: dapi, model, day, now: now.getTime(), fetch: f }))
   const origin = (env.PUBLIC_ORIGIN || 'https://autonomist.jason-edelman.org').replace(/\/$/, '')
   const pages = {}
   // images the run would have stored, shown from the artifact itself
@@ -149,6 +153,11 @@ export async function runDry({ env, kv, api, model, what = 'digest,questions', n
   const email = queued?.v ? (({ slug, uri, record }) => digestEmail({ ...record, slug }, { origin, uri, src: drySrc }))(JSON.parse(queued.v)) : null
   const digest = dkv.over.get(`digest:day:${day}`)
   const notes = digest?.v ? JSON.parse(digest.v).stories.map((s) => ({ label: s.label, sharers: s.sharers, articles: s.articles.map((a) => ({ url: a.url, title: a.title, outlet: a.outlet, gist: a.gist, quotes: a.quotes })) })) : null
+  // Commons Wire's: its email (never sent), its notes, and the sources it would propose (none is added by a dry run)
+  const wireQueued = dkv.over.get(queueKey(day, 'wire'))
+  const wireMail = wireQueued?.v ? (({ slug, uri, record }) => wireEmail({ ...record, slug }, { origin, uri }))(JSON.parse(wireQueued.v)) : null
+  const wireNotes = dkv.over.get(`wire:notes:${day}`)?.v ? JSON.parse(dkv.over.get(`wire:notes:${day}`).v) : null
+  const proposals = [...dkv.over].filter(([k, e]) => e && k.startsWith('wire:source:proposed:')).map(([k, e]) => ({ id: k.slice('wire:source:proposed:'.length), ...JSON.parse(e.v) }))
   const artifact = {
     id,
     what: [...wants],
@@ -160,12 +169,15 @@ export async function runDry({ env, kv, api, model, what = 'digest,questions', n
     posts: captured.posts,
     writes: captured.writes,
     pages,
-    email,
+    // the email subscribers would have got: the digest's, or Commons Wire's when that's the only one (the steward's
+    // page downloads and previews this one); the Wire's is also under wire.email
+    email: email || wireMail,
     notes,
+    ...(wants.has('wire') ? { wire: { email: wireMail, notes: wireNotes, proposals } } : {}),
   }
   await kv.put(`dryrun:result:${id}`, JSON.stringify(artifact), { expirationTtl: 14 * 86400 })
   const index = ((await kv.get('dryrun:index', 'json')) || []).filter((x) => x.id !== id)
-  index.unshift({ id, at: artifact.at, what: artifact.what, ms: artifact.ms, spend: artifact.spend, posts: captured.posts.length, writes: captured.writes.length, email: Boolean(email), ok: steps.every((s) => s.ok) })
+  index.unshift({ id, at: artifact.at, what: artifact.what, ms: artifact.ms, spend: artifact.spend, posts: captured.posts.length, writes: captured.writes.length, email: Boolean(email || wireMail), ok: steps.every((s) => s.ok) })
   await kv.put('dryrun:index', JSON.stringify(index.slice(0, 30)))
   return { dryRun: id, what: artifact.what, ms: artifact.ms, posts: captured.posts.length, writes: captured.writes.length, spend: artifact.spend }
 }

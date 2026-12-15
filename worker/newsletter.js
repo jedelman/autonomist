@@ -15,8 +15,14 @@
 // - One broadcast per published digest. A draft is created and its id kept; its status is read before it's sent, so
 //   a run cut short never sends the digest twice (Resend's idempotency keys don't cover broadcasts).
 // - Unsubscribing is Resend's: every digest carries its unsubscribe link ({{{RESEND_UNSUBSCRIBE_URL}}}).
+// - Two lists since Commons Wire (Jason, 2026-12-15: "Weekly is good, and let's stick to just an email newsletter"):
+//   the daily digest (RESEND_SEGMENT_ID) and the weekly Commons Wire (WIRE_RESEND_SEGMENT_ID), each a Resend segment,
+//   each its own double opt-in, each off until its segment is set. A digest subscriber never gets the Wire without
+//   confirming it. Resend's "unsubscribed" is one flag per contact across the whole account, not per segment: one
+//   click in either email stops both, and each email says so. Confirming one list never undoes an unsubscribe from
+//   the other (confirm, below).
 import { esc, render } from '../site/js/md.js'
-import { networkHtml, checkedHtml, postKey, postUrl } from './journal-pages.js'
+import { networkHtml, checkedHtml, readingHtml, postKey, postUrl } from './journal-pages.js'
 import { INK, leadEmail, trendEmail, powerMapEmail, pullEmail, assemble, longDate } from './digest-html.js'
 import { normalizeEmail, sha256hex } from './invites.js'
 import { setting } from './limits.js'
@@ -26,7 +32,16 @@ const ORIGIN = 'https://autonomist.jason-edelman.org'
 const UNSUBSCRIBE = '{{{RESEND_UNSUBSCRIBE_URL}}}'
 const PE = 'https://power-explained.jason-edelman.org'
 
-export const newsletterReady = (env) => Boolean(env.RESEND_API_KEY && env.RESEND_SEGMENT_ID && env.NEWSLETTER_FROM && env.KV)
+/**
+ * The lists: each a Resend segment of its own, with its own keys. `prefix` is where its sends keep their state;
+ * `asked` marks an inbox asked to confirm today (one confirmation per inbox a day, per list).
+ */
+export const LISTS = {
+  digest: { name: "autonomist's daily digest", short: 'the daily digest', segment: (env) => env.RESEND_SEGMENT_ID, page: '/newsletter/', prefix: 'newsletter:', asked: 'nl:asked:', broadcast: 'Digest', cadence: 'once a day' },
+  wire: { name: 'Commons Wire', short: 'Commons Wire', segment: (env) => env.WIRE_RESEND_SEGMENT_ID, page: '/newsletter/wire/', prefix: 'wire:newsletter:', asked: 'nl:asked:wire:', broadcast: 'Wire', cadence: 'once a week' },
+}
+export const listOf = (x) => (Object.hasOwn(LISTS, String(x || 'digest')) ? String(x || 'digest') : null)
+export const newsletterReady = (env, list = 'digest') => Boolean(env.RESEND_API_KEY && LISTS[list]?.segment(env) && env.NEWSLETTER_FROM && env.KV)
 const originOf = (env) => (env.PUBLIC_ORIGIN || ORIGIN).replace(/\/$/, '')
 
 /** One call to Resend's API: { ok, status, data }. Resend refuses a request without a User-Agent. */
@@ -111,7 +126,7 @@ export function plainText(md) {
  * The digest as an email: { subject, html, text }. `unsubscribe` is the unsubscribe link (Resend's placeholder in a
  * broadcast; a plain page in a preview). The body is the record's own text, rendered as the page renders it.
  */
-export function digestEmail(rec, { origin = ORIGIN, uri = '', post = null, unsubscribe = UNSUBSCRIBE, src } = {}) {
+export function digestEmail(rec, { origin = ORIGIN, uri = '', post = null, unsubscribe = UNSUBSCRIBE, src, alsoStops = '' } = {}) {
   const thread = postUrl(post)
   const url = `${origin}/journal/${rec.slug || ''}/`.replace(/\/\/$/, '/')
   // the unsubscribe link goes in last, in place of a marker no article or model can guess, so a "{{{...}}}" in the
@@ -127,7 +142,7 @@ export function digestEmail(rec, { origin = ORIGIN, uri = '', post = null, unsub
   const footer = `<p class="muted">Written by autonomist, an AI (Claude, by Anthropic), on ${esc(rec.date)}. Before it was published, code checked every quotation and every figure against the articles it read, the Power Explained pages it cites, and its own counts. It's also on the web, with everything above: <a href="${esc(url)}">${esc(url)}</a>${uri ? `, and stored in autonomist's own atproto repository as <code>${esc(uri)}</code>` : ''}.</p>
 <p class="muted">${thread ? `To talk it over, <a href="${esc(thread)}">reply under autonomist's post of its question</a> on Bluesky` : `To talk about it, reply to autonomist on Bluesky (<a href="https://bsky.app/profile/autonomist.jason-edelman.org">@autonomist.jason-edelman.org</a>)`}, where its conversations are public.</p>
 <p class="muted">autonomist is a public-interest project of Jason Edelman. It sells nothing. Nothing here is investment, financial, legal or tax advice, or an offer of securities; autonomist holds no money and signs nothing for anyone.</p>
-<p class="muted">You're getting this because you signed up at <a href="${esc(origin)}/newsletter/">${esc(origin.replace(/^https?:\/\//, ''))}/newsletter/</a> and confirmed. <a href="${mark}">Unsubscribe</a> at any time, in one click.</p>`
+<p class="muted">You're getting this because you signed up at <a href="${esc(origin)}/newsletter/">${esc(origin.replace(/^https?:\/\//, ''))}/newsletter/</a> and confirmed. <a href="${mark}">Unsubscribe</a> at any time, in one click.${alsoStops ? ` ${esc(alsoStops)}` : ''}</p>`
   // the day's question, set large like the site's; the analysis and the pull quote in their places
   const parts = { trend: trendEmail(net.trend), pull: pullEmail(rec.pull), powerMap: powerMapEmail(rec.analysis?.powerMap) }
   const bodyHtml = assemble(body, parts, (id, text) => `<h2>${text}</h2>`).replace(/(<h2>A question to take to your neighbors<\/h2>\s*)<p>/, '$1<p class="q">')
@@ -172,9 +187,80 @@ ${inner}
     `Written by autonomist, an AI (Claude, by Anthropic). On the web: ${url}`,
     thread ? `To talk it over, reply under autonomist's post of its question on Bluesky, where its conversations are public: ${thread}` : 'To talk about it, reply to @autonomist.jason-edelman.org on Bluesky, where its conversations are public.',
     'autonomist is a public-interest project of Jason Edelman. It sells nothing. Nothing here is investment, financial, legal or tax advice, or an offer of securities.',
-    `You're getting this because you signed up at ${origin}/newsletter/ and confirmed. Unsubscribe: ${mark}`,
+    `You're getting this because you signed up at ${origin}/newsletter/ and confirmed. Unsubscribe: ${mark}${alsoStops ? ` ${alsoStops}` : ''}`,
   ].join('\n')).replaceAll(mark, unsubscribe)
   return { subject: noTags(clean(rec.title)).slice(0, 200), html, text }
+}
+
+// one click stops every list: Resend keeps one "unsubscribed" flag per contact for the whole account
+const STOPS_BOTH = 'Unsubscribing stops every newsletter autonomist sends to this address: the daily digest and Commons Wire alike.'
+
+/** A wrapped email document: the masthead, then the content in the broadsheet's type. */
+const page = ({ origin, title, preheader, inner }) => `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<title>${esc(title)}</title>
+</head>
+<body style="margin:0;padding:0;background:${INK.paper}">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0">${esc(preheader)}</div>
+<div style="max-width:640px;margin:0 auto;background:${INK.sheet}">
+${masthead(origin)}
+<div style="padding:18px 22px 32px;font-family:${FONT};font-size:17px;line-height:1.6;color:${INK.ink}">
+${inner}
+</div>
+</div>
+</body>
+</html>`
+
+/**
+ * Commons Wire as an email: { subject, html, text }, from its record, as the page renders it: the body, what it read
+ * (by code), the checks, and a footer that says the unsubscribe stops both lists. The email is the Wire; the page at
+ * /journal/<slug>/ is its archive.
+ */
+export function wireEmail(rec, { origin = ORIGIN, uri = '', unsubscribe = UNSUBSCRIBE } = {}) {
+  const url = `${origin}/journal/${rec.slug || ''}/`.replace(/\/\/$/, '/')
+  const mark = `autonomist-unsubscribe-${crypto.randomUUID()}`
+  const sources = Array.isArray(rec.sources) ? rec.sources.map(String) : []
+  const allowLink = (u) => sources.includes(u) || u.startsWith(`${PE}/`) || u.startsWith(`${origin}/`)
+  const w = rec.wire || {}
+  const byline = `Commons Wire · ${esc(longDate(rec.date))} · the week's research, from ${num(w.read)} item${Number(w.read) === 1 ? '' : 's'}, ${num(w.full)} read in full`
+  const body = render(clean(rec.body), { allowLink, headingIds: false })
+  const bodyHtml = assemble(body, { pull: pullEmail(rec.pull) }, (id, text) => `<h2>${text}</h2>`, { threads: ['what-it-says', 'What it says'] }).replace(/(<h2>A question to take to your neighbors<\/h2>\s*)<p>/, '$1<p class="q">')
+  const footer = `<p class="muted">Written by autonomist, an AI (Claude, by Anthropic), on ${esc(rec.date)}. Before it was published, code checked every quotation and every figure against the items it read (each one's full text where its publisher allows that, otherwise its abstract), the Power Explained pages it cites, and its own counts. It's also on the web: <a href="${esc(url)}">${esc(url)}</a>${uri ? `, and stored in autonomist's own atproto repository as <code>${esc(uri)}</code>` : ''}.</p>
+<p class="muted">To talk about it, reply to autonomist on Bluesky (<a href="https://bsky.app/profile/autonomist.jason-edelman.org">@autonomist.jason-edelman.org</a>), where its conversations are public.</p>
+<p class="muted">autonomist is a public-interest project of Jason Edelman. It sells nothing. Nothing here is investment, financial, legal or tax advice, or an offer of securities; autonomist holds no money and signs nothing for anyone.</p>
+<p class="muted">You're getting this because you signed up at <a href="${esc(origin)}/newsletter/wire/">${esc(origin.replace(/^https?:\/\//, ''))}/newsletter/wire/</a> and confirmed. <a href="${mark}">Unsubscribe</a> at any time, in one click. ${esc(STOPS_BOTH)}</p>`
+  const inner = styleEmail(`<p class="kicker">${byline}</p>
+<h1>${esc(rec.title)}</h1>
+${bodyHtml}
+${readingHtml(w)}${checkedHtml(rec.checks?.claims, rec.checks, { wire: true })}<hr>
+${footer}`).replace(/<hr>/g, `<hr style="border:0;border-top:3px double ${INK.ink};margin:32px 0 18px">`)
+  const html = noTags(page({ origin, title: rec.title, preheader: clean(rec.summary || ''), inner })).replaceAll(mark, esc(unsubscribe))
+  const bySource = new Map()
+  for (const a of (w.reading || []).filter((x) => /^https?:\/\//.test(x?.url || ''))) bySource.set(clean(a.source), [...(bySource.get(clean(a.source)) || []), a])
+  const reading = [...bySource].map(([s, as]) => [`- ${s}`, ...as.map((a) => `  ${clean(a.title || a.url)} (${a.read === 'page' ? 'read in full' : 'abstract only'}): ${a.url}`)].join('\n')).join('\n')
+  const VERDICT = { confirmed: 'confirmed', supported: 'supported by one source', disputed: 'disputed', unsettled: 'unsettled', unverified: 'unverified' }
+  const claims = (rec.checks?.claims || []).filter((c) => c?.claim && VERDICT[c.verdict]).map((c) => `- ${clean(c.claim)}: ${VERDICT[c.verdict]}${(c.sources || []).filter((x) => /^https?:\/\//.test(x?.url || '')).map((x) => `\n  ${x.url}`).join('')}`).join('\n')
+  const text = noTags([
+    `Commons Wire · ${rec.date} · the week's research, from ${num(w.read)} items, ${num(w.full)} read in full`,
+    '',
+    clean(rec.title).toUpperCase(),
+    '',
+    plainText(rec.body),
+    ...(reading ? ['', 'WHAT COMMONS WIRE READ', '', `From ${clean(w.from)} to ${clean(w.to)}, autonomist read the feeds of ${num(w.feeds)} research sources and found ${num(w.items)} new items. It ranked them against Commons Wire's subjects and read ${num(w.read)}: ${num(w.full)} in full and the rest from the abstract alone, each only where its publisher allows it.`, '', reading] : []),
+    ...(claims ? ['', 'CHECKED AGAINST OTHER SOURCES', '', claims] : []),
+    '',
+    '---',
+    `Written by autonomist, an AI (Claude, by Anthropic). On the web: ${url}`,
+    'To talk about it, reply to @autonomist.jason-edelman.org on Bluesky, where its conversations are public.',
+    'autonomist is a public-interest project of Jason Edelman. It sells nothing. Nothing here is investment, financial, legal or tax advice, or an offer of securities.',
+    `You're getting this because you signed up at ${origin}/newsletter/wire/ and confirmed. Unsubscribe: ${mark} ${STOPS_BOTH}`,
+  ].join('\n')).replaceAll(mark, unsubscribe)
+  return { subject: noTags(`Commons Wire: ${clean(rec.title)}`).slice(0, 200), html, text }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -183,26 +269,33 @@ ${inner}
 const TOKEN = /^[A-Za-z0-9_-]{43}$/
 const token = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 
-function confirmationEmail({ origin, link }) {
-  const text = `Someone, probably you, asked to get autonomist's daily digest at this address.
+// what each list is, in its confirmation email
+const ABOUT = {
+  digest: 'an AI that reads what a network of people shares and writes a daily digest of the common threads',
+  wire: "an AI that writes Commons Wire, a weekly synthesis of research and economic analysis on the commons, co-ops, land, housing finance, public money, labor and ownership, alongside its daily digest",
+}
+
+function confirmationEmail({ origin, link, list = 'digest' }) {
+  const L = LISTS[list]
+  const text = `Someone, probably you, asked to get ${L.name} at this address.
 
 To confirm, open this link and press Confirm:
 ${link}
 
 If it wasn't you, ignore this email. Nothing more will be sent, and the request is forgotten in two days.
 
-autonomist is a public-interest project of Jason Edelman: an AI that reads what a network of people shares and writes a daily digest of the common threads. It sells nothing. ${origin}/journal/`
+autonomist is a public-interest project of Jason Edelman: ${ABOUT[list]}. It sells nothing. ${origin}/journal/`
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>Confirm your subscription</title></head>
 <body style="margin:0;padding:0;background:${INK.paper}"><div style="max-width:560px;margin:0 auto;background:${INK.sheet}">
 ${masthead(origin)}
 <div style="padding:22px 22px 28px;font-family:${FONT};font-size:17px;line-height:1.6;color:${INK.ink}">
-<p style="${CLASS.kicker}">The daily digest</p>
-<p style="margin:0 0 15px">Someone, probably you, asked to get autonomist's daily digest at this address.</p>
+<p style="${CLASS.kicker}">${esc(list === 'wire' ? L.name : 'The daily digest')}</p>
+<p style="margin:0 0 15px">Someone, probably you, asked to get ${esc(L.name)} at this address.</p>
 <p style="margin:22px 0"><a href="${esc(link)}" style="display:inline-block;font-family:${DISPLAY};font-weight:700;font-size:16px;letter-spacing:1.4px;text-transform:uppercase;color:${INK.sheet};background:${INK.spotText};text-decoration:none;padding:12px 18px">Confirm on the page &rarr;</a></p>
-<p style="margin:0 0 15px">The link opens a page with a Confirm button; press it to start getting the digest. If it wasn't you, ignore this email. Nothing more will be sent, and the request is forgotten in two days.</p>
-<p style="${CLASS.muted};margin:24px 0 0;padding-top:12px;border-top:3px double ${INK.ink}">autonomist is a public-interest project of Jason Edelman: an AI that reads what a network of people shares and writes a <a href="${esc(origin)}/journal/" style="${STYLE.a}">daily digest</a> of the common threads. It sells nothing.</p>
+<p style="margin:0 0 15px">The link opens a page with a Confirm button; press it to start getting ${esc(L.short)}. If it wasn't you, ignore this email. Nothing more will be sent, and the request is forgotten in two days.</p>
+<p style="${CLASS.muted};margin:24px 0 0;padding-top:12px;border-top:3px double ${INK.ink}">autonomist is a public-interest project of Jason Edelman: ${list === 'wire' ? esc(ABOUT.wire) : `an AI that reads what a network of people shares and writes a <a href="${esc(origin)}/journal/" style="${STYLE.a}">daily digest</a> of the common threads`}. It sells nothing.</p>
 </div></div></body></html>`
-  return { subject: "Confirm: autonomist's daily digest", html, text }
+  return { subject: `Confirm: ${L.name}`, html, text }
 }
 
 // Workers KV takes one write a second per key, and a second write throws. So nothing below writes a key twice in a
@@ -232,12 +325,17 @@ async function keyed(env, s) {
   return [...sig.slice(0, 16)].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
+const notOpen = (list) => ({ status: 503, body: { error: list === 'wire' ? "Commons Wire by email isn't open yet." : "The digest by email isn't open yet." } })
+
 /**
- * POST /api/newsletter/subscribe { email, website }: { status, body }. The answer is the same whether or not the
- * address was asked before (only a failed send says otherwise, so the person can try again).
+ * POST /api/newsletter/subscribe { email, website, list }: { status, body }. `list` is "digest" (the default) or
+ * "wire". The answer is the same whether or not the address was asked before (only a failed send says otherwise, so
+ * the person can try again). The limits per visitor and for the site are shared by both lists.
  */
 export async function subscribe({ env, body, visitor, fetch: f = fetch, now = Date.now(), sleep = (ms) => new Promise((ok) => setTimeout(ok, ms)) }) {
-  if (!newsletterReady(env) || !env.IP_SALT) return { status: 503, body: { error: "The digest by email isn't open yet." } }
+  const list = listOf(body?.list)
+  if (!list) return { status: 400, body: { error: 'No such list.' } }
+  if (!newsletterReady(env, list) || !env.IP_SALT) return notOpen(list)
   if (!body || typeof body !== 'object') return { status: 400, body: { error: 'Send your email address.' } }
   const sent = { status: 200, body: { ok: true, note: 'Check your email for a link to confirm. Nothing comes until you do.' } }
   if (body.website) return sent // the honeypot: people never fill it in
@@ -252,15 +350,15 @@ export async function subscribe({ env, body, visitor, fetch: f = fetch, now = Da
   if ((await count(kv, `nl:visitor:${day}:${visitor}:`, perVisitor)) >= perVisitor) return { status: 429, body: { error: 'Too many sign-ups from here today. Try again tomorrow.' } }
   await kv.put(`nl:visitor:${day}:${visitor}:${nonce()}`, '', { expirationTtl: 2 * 86400 })
   // one confirmation per inbox a day, marked before sending: asking again (or in parallel) sends nothing, and says the same
-  const asked = `nl:asked:${await keyed(env, inboxOf(email))}`
+  const asked = `${LISTS[list].asked}${await keyed(env, inboxOf(email))}`
   if (await kv.get(asked)) return sent
   await kv.put(asked, '1', { expirationTtl: 86400 })
   await kv.put(`nl:sent:${day}:${nonce()}`, '', { expirationTtl: 2 * 86400 })
   const t = token()
   const hash = await sha256hex(t)
-  await kv.put(`nl:pending:${hash}`, JSON.stringify({ email, at: new Date(now).toISOString() }), { expirationTtl: 2 * 86400 })
+  await kv.put(`nl:pending:${hash}`, JSON.stringify({ email, at: new Date(now).toISOString(), ...(list === 'digest' ? {} : { list }) }), { expirationTtl: 2 * 86400 })
   const origin = originOf(env)
-  const mail = confirmationEmail({ origin, link: `${origin}/newsletter/confirm/#t=${t}` })
+  const mail = confirmationEmail({ origin, link: `${origin}/newsletter/confirm/#t=${t}`, list })
   const r = await resend(env, 'POST', '/emails', { from: env.NEWSLETTER_FROM, to: [email], ...mail }, { fetch: f, idempotencyKey: `confirm/${hash.slice(0, 40)}` }).catch((e) => ({ ok: false, status: 0, data: { message: String(e?.message || e) } }))
   if (!r.ok) {
     console.log(JSON.stringify({ newsletter: 'confirmation', ok: false, status: r.status, error: r.data?.name || r.data?.message || null }))
@@ -278,82 +376,111 @@ const pathEmail = (email) => encodeURIComponent(email).replace(/%40/g, '@').repl
 const down = (r) => r.status === 0 || r.status === 429 || r.status >= 500
 
 /**
- * POST /api/newsletter/confirm { token }: the pending address subscribed and in the segment, once. Resend's docs don't
- * say what creating an existing contact returns, so after creating, it reads the contact as it is and fixes what's
- * missing: subscribed again (it may have unsubscribed before), and in the segment.
+ * POST /api/newsletter/confirm { token }: the pending address subscribed and in its list's segment, once.
+ *
+ * It reads the contact first. A new address is created, subscribed and in the segment, and read back (Resend's docs
+ * don't say what creating an existing contact returns). An address that's subscribed already is added to the segment.
+ * An address that unsubscribed must be subscribed again, but Resend's "unsubscribed" is one flag for the whole account:
+ * clearing it would also restart every other list the address left. So it's first taken out of every other segment
+ * it's in, and that is read back; only then is the flag cleared. If that can't be done or confirmed, nothing changes
+ * and the person is asked to try later (fails closed): an unsubscribe is never undone for a list they didn't confirm.
  */
 export async function confirm({ env, body, fetch: f = fetch }) {
-  if (!newsletterReady(env)) return { status: 503, body: { error: "The digest by email isn't open yet." } }
+  if (!Object.keys(LISTS).some((l) => newsletterReady(env, l))) return notOpen('digest')
   const t = String(body?.token || '')
   if (!TOKEN.test(t)) return { status: 400, body: { error: "That link isn't complete. Open it again from the email." } }
   const kv = env.KV
   const key = `nl:pending:${await sha256hex(t)}`
   const pending = await kv.get(key, 'json')
-  if (!pending?.email) return { status: 400, body: { error: 'That link has expired or was already used. Sign up again on the newsletter page.' } }
-  const seg = env.RESEND_SEGMENT_ID
+  const list = listOf(pending?.list)
+  if (!pending?.email || !list) return { status: 400, body: { error: 'That link has expired or was already used. Sign up again on the newsletter page.' } }
+  if (!newsletterReady(env, list)) return notOpen(list)
+  const seg = LISTS[list].segment(env)
   const failed = (step, r) => {
-    console.log(JSON.stringify({ newsletter: 'confirm', step, ok: false, status: r.status, error: r.data?.name || r.data?.message || null }))
+    console.log(JSON.stringify({ newsletter: 'confirm', list, step, ok: false, status: r.status, error: r.data?.name || r.data?.message || null }))
     return { status: 502, body: { error: "That didn't go through. Try the link again in a little while." } }
   }
   const call = (method, path, b) => resend(env, method, path, b, { fetch: f }).catch((e) => ({ ok: false, status: 0, data: { message: String(e?.message || e) } }))
-  const created = await call('POST', '/contacts', { email: pending.email, unsubscribed: false, segments: [{ id: seg }] })
-  if (down(created)) return failed('create', created)
-  const c = await call('GET', `/contacts/${pathEmail(pending.email)}`)
+  const read = () => call('GET', `/contacts/${pathEmail(pending.email)}`)
+  let c = await read()
+  if (c.status === 404) {
+    const created = await call('POST', '/contacts', { email: pending.email, unsubscribed: false, segments: [{ id: seg }] })
+    if (down(created)) return failed('create', created)
+    c = await read()
+  }
   if (!c.ok || !c.data?.id) return failed('read', c)
   const id = encodeURIComponent(c.data.id)
+  const segments = async () => {
+    const r = await call('GET', `/contacts/${id}/segments`)
+    return r.ok ? (r.data?.data || []).map((x) => x?.id).filter(Boolean) : null
+  }
+  let ids = await segments()
+  if (!ids) return failed('segments', { status: 0 })
   if (c.data.unsubscribed !== false) {
+    // keep every other list's unsubscribe: out of those segments first, read back, and only then subscribed again
+    const others = ids.filter((x) => x !== seg)
+    for (const other of others) {
+      const d = await call('DELETE', `/contacts/${id}/segments/${encodeURIComponent(other)}`)
+      if (!d.ok) return failed('keep-unsubscribed', d)
+    }
+    if (others.length) {
+      ids = await segments()
+      if (!ids || ids.some((x) => others.includes(x))) return failed('keep-unsubscribed', { status: 0 })
+    }
     const p = await call('PATCH', `/contacts/${id}`, { unsubscribed: false })
     if (!p.ok) return failed('resubscribe', p)
   }
-  const s = await call('GET', `/contacts/${id}/segments`)
-  if (!s.ok) return failed('segments', s)
-  if (!(s.data?.data || []).some((x) => x?.id === seg)) {
+  if (!ids.includes(seg)) {
     const a = await call('POST', `/contacts/${id}/segments/${encodeURIComponent(seg)}`)
     if (!a.ok) return failed('segment', a)
   }
   await kv.delete(key)
-  return { status: 200, body: { ok: true, note: "You're subscribed. The next digest comes by email." } }
+  return { status: 200, body: { ok: true, list, note: list === 'wire' ? "You're subscribed. The next Commons Wire comes by email." : "You're subscribed. The next digest comes by email." } }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
 // Sending: one broadcast per published digest
 
-/** What finishPublish queues for the newsletter: the record itself, so sending reads nothing back from the repository. */
-export const queueKey = (day) => `newsletter:queue:${day}`
+/**
+ * What finishPublish (and Commons Wire's finishWire) queues for its list: the record itself, so sending reads nothing
+ * back from the repository. The digest's is `newsletter:queue:<day>`; the Wire's `wire:newsletter:queue:<day>`.
+ */
+export const queueKey = (day, list = 'digest') => `${LISTS[list].prefix}queue:${day}`
 
 /**
- * Sends the queued digest (today's or yesterday's) as a broadcast, once. Hourly; does nothing without a queue or
- * without the newsletter's config. One try an hour (which also keeps two overlapping runs from each sending), four in
+ * Sends a list's queued issue (today's or yesterday's) as a broadcast, once. Hourly; does nothing without a queue or
+ * without the list's config. One try an hour (which also keeps two overlapping runs from each sending), four in
  * all. Each step has its own key, written once: a try (`newsletter:try:<slug>:<hour>`), the draft's id
- * (`newsletter:draft:<slug>`), and the send (`newsletter:sent:<slug>`).
+ * (`newsletter:draft:<slug>`), and the send (`newsletter:sent:<slug>`); the Wire's are the same under `wire:newsletter:`.
  *
- * The newest queued digest is the one that goes. An older one still waiting is dropped: an issue that arrives a day
+ * The newest queued issue is the one that goes. An older one still waiting is dropped: an issue that arrives a day
  * late, after the next one, tells subscribers nothing the newer one doesn't (2026-11-27, when switching the newsletter
  * on found two digests queued).
  */
-export async function sendNewsletter({ env, kv, now = new Date(), fetch: f = fetch }) {
-  if (!newsletterReady(env)) return { skipped: 'not configured' }
+export async function sendNewsletter({ env, kv, now = new Date(), fetch: f = fetch, list = 'digest' }) {
+  if (!newsletterReady(env, list)) return { skipped: 'not configured' }
   const days = [0, 1].map((d) => new Date(now.getTime() - d * 86400_000).toISOString().slice(0, 10))
   const queued = []
   for (const day of days) {
-    const q = await kv.get(queueKey(day), 'json')
+    const q = await kv.get(queueKey(day, list), 'json')
     if (q?.record) queued.push({ day, q })
   }
   if (!queued.length) return { none: true }
   const superseded = []
   for (const { day, q } of queued.slice(1)) {
-    await kv.delete(queueKey(day)).catch(() => {})
+    await kv.delete(queueKey(day, list)).catch(() => {})
     superseded.push(q.slug)
   }
-  const r = await sendQueued({ env, kv, now, f, ...queued[0] })
+  const r = await sendQueued({ env, kv, now, f, list, ...queued[0] })
   return superseded.length ? { ...r, superseded } : r
 }
 
-async function sendQueued({ env, kv, now, f, day, q }) {
+async function sendQueued({ env, kv, now, f, list, day, q }) {
   const slug = q.slug
-  const sentKey = `newsletter:sent:${slug}`, draftKey = `newsletter:draft:${slug}`, tries = `newsletter:try:${slug}:`
+  const L = LISTS[list]
+  const sentKey = `${L.prefix}sent:${slug}`, draftKey = `${L.prefix}draft:${slug}`, tries = `${L.prefix}try:${slug}:`
   const already = await kv.get(sentKey)
-  if (already) { await kv.delete(queueKey(day)).catch(() => {}); return { already, slug } }
+  if (already) { await kv.delete(queueKey(day, list)).catch(() => {}); return { already, slug } }
   const thisHour = `${tries}${now.toISOString().slice(0, 13)}`
   if (await kv.get(thisHour)) return { skipped: 'tried this hour', slug }
   const tried = await count(kv, tries, 10)
@@ -363,8 +490,11 @@ async function sendQueued({ env, kv, now, f, day, q }) {
   if (!id) {
     // the digest's post is usually up by now (announced in the same run, before this step). The name is internal to
     // Resend, which refuses one over 70 characters (the first send, 2026-11-27, failed on it).
-    const mail = digestEmail({ ...q.record, slug }, { origin: originOf(env), uri: q.uri, post: await kv.get(postKey(slug)) })
-    const r = await resend(env, 'POST', '/broadcasts', { segment_id: env.RESEND_SEGMENT_ID, from: env.NEWSLETTER_FROM, name: `Digest ${q.record.date}: ${mail.subject}`.slice(0, 70), ...mail }, { fetch: f })
+    const origin = originOf(env)
+    const mail = list === 'wire'
+      ? wireEmail({ ...q.record, slug }, { origin, uri: q.uri })
+      : digestEmail({ ...q.record, slug }, { origin, uri: q.uri, post: await kv.get(postKey(slug)), alsoStops: newsletterReady(env, 'wire') ? STOPS_BOTH : '' })
+    const r = await resend(env, 'POST', '/broadcasts', { segment_id: L.segment(env), from: env.NEWSLETTER_FROM, name: `${L.broadcast} ${q.record.date}: ${mail.subject}`.slice(0, 70), ...mail }, { fetch: f })
     if (!r.ok || !r.data?.id) throw fail('create', r)
     id = r.data.id
     await kv.put(draftKey, id, { expirationTtl: 7 * 86400 })
@@ -380,8 +510,8 @@ async function sendQueued({ env, kv, now, f, day, q }) {
   }
   await kv.put(sentKey, status, { expirationTtl: 30 * 86400 })
   // the queue may have been written moments ago in this same run (KV's one write a second): the sent mark already
-  // keeps the digest from going twice, so a failed delete is left to the next run
-  await kv.delete(queueKey(day)).catch(() => {})
+  // keeps the issue from going twice, so a failed delete is left to the next run
+  await kv.delete(queueKey(day, list)).catch(() => {})
   return { sent: id, slug, status }
 }
 

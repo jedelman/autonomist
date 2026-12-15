@@ -89,8 +89,9 @@ export async function recheckEntries({ env, kv, api, model, day, fetch: f = fetc
   if (!model.search) return { skipped: 'search is off' }
   const s = await api.session()
   const r = await api.call('GET', 'com.atproto.repo.listRecords', { params: { repo: s.did, collection: COLLECTION, limit: 10 } })
-  // a digest is checked against dozens of articles at once and born with the current checker: never rechecked here
-  const due = (r.records || []).find((x) => x.value?.kind !== 'digest' && x.value?.checks?.claims?.length && (x.value.checks.version || 1) < CHECKER_VERSION && now - Date.parse(x.value.createdAt) < 14 * 86400_000)
+  // a digest (or a Commons Wire) is checked against dozens of items at once and born with the current checker, and has
+  // no one article to read again: never rechecked here
+  const due = (r.records || []).find((x) => !['digest', 'wire'].includes(x.value?.kind) && x.value?.checks?.claims?.length && (x.value.checks.version || 1) < CHECKER_VERSION && now - Date.parse(x.value.createdAt) < 14 * 86400_000)
   if (!due) return { rechecked: 0 }
   const v = due.value
   let article

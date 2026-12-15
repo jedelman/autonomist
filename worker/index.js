@@ -9,7 +9,7 @@ import { foldMemory } from './memory.js'
 import { UA_HEADER } from './parcel.js'
 import { adminApi, adminEnabled } from './admin.js'
 import { queueChatReflection, memoryNote } from './bot/log.js'
-import { newsletterReady, subscribe, confirm } from './newsletter.js'
+import { newsletterReady, subscribe, confirm, listOf, LISTS } from './newsletter.js'
 import { QUESTION_KEY, questionHtml } from './journal-pages.js'
 
 export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
@@ -174,9 +174,10 @@ async function requestAccess(req, env) {
   return json({ ok: true })
 }
 
-// the digest by email (newsletter.js): open only with Resend's config; addresses never reach the model or the record
+// the digest and Commons Wire by email (newsletter.js): each list open only with Resend's config and its segment;
+// addresses never reach the model or the record
 async function newsletterRoute(req, env, action) {
-  if (!newsletterReady(env) || !env.IP_SALT) return json({ error: "The digest by email isn't open yet." }, 503)
+  if (!Object.keys(LISTS).some((l) => newsletterReady(env, l)) || !env.IP_SALT) return json({ error: "The newsletter isn't open yet." }, 503)
   let body
   try { body = await readJson(req, 2000) } catch { return json({ error: 'Send the form as JSON.' }, 400) }
   const out = action === 'subscribe'
@@ -216,7 +217,10 @@ export default {
       if (req.method === 'GET' && path === '/api/session') return session(req, env)
       if (req.method === 'GET' && path.startsWith('/api/results/')) return result(path.slice('/api/results/'.length), env)
       if (req.method === 'GET' && path === '/api/thread') return threadRoute(req, env)
-      if (req.method === 'GET' && path === '/api/newsletter') return json({ open: newsletterReady(env) && Boolean(env.IP_SALT) })
+      if (req.method === 'GET' && path === '/api/newsletter') {
+        const list = listOf(url.searchParams.get('list'))
+        return json({ open: Boolean(list) && newsletterReady(env, list) && Boolean(env.IP_SALT) })
+      }
       if (req.method === 'POST') {
         if (!sameOrigin(req, env)) return json({ error: 'Not from this site.' }, 403)
         if (path === '/api/chat') return chat(req, env, ctx)

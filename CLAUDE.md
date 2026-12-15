@@ -158,11 +158,52 @@ agent on Claude Haiku 5.5. Jason Edelman's project, a sibling of Siren (`jedelma
     passes through). The artifact (`dryrun:result:<id>`, two weeks; `dryrun:index`) holds the steps and timings, every
     post and record it would have made, the pages as published, the email subscribers would have got (never sent; the
     steward's page can download it or email it to the steward alone), the notes behind a digest, and the spend. Requested from
-    the steward's page or `node scripts/dry-run.mjs request [digest,questions|dream|notes|all]` (`dryrun:request`, taken
+    the steward's page or `node scripts/dry-run.mjs request [digest,questions|dream|notes|wire|all]` (`dryrun:request`, taken
     by the next five-minute run, one at a time); fetched with `node scripts/dry-run.mjs fetch latest --wait` into
     `dry-runs/<id>/` (git-ignored). `BOT_DRY` names scheduled pipelines that run dry daily until taken out: `digest`
-    makes the 13:07 digest and its feed questions an artifact instead of a publication. A dry run never replaces a
-    pipeline that isn't listed, and the real five-minute work always runs first.
+    makes the 13:07 digest and its feed questions an artifact instead of a publication; `wire` does the same for the
+    week's Commons Wire, on its day. A dry run never replaces a pipeline that isn't listed, and the real five-minute
+    work always runs first.
+  - **Commons Wire** (Jason, 2026-12-15: "Commons-wire specifically should get rolled into autonomist as an additional
+    publication focused on the academic and economic side", then "commons-wire should be an autonomist scheduled task",
+    and on its design: "Weekly is good, and let's stick to just an email newsletter. Sources are valuable, but let's have
+    the run identify new sources as part of its task. Then I can approve."; `wire.js`). It replaces the standalone
+    commons-wire (`jedelman/commons-wire`, retired), which scored each day's stories against the Power Explained
+    framework: capture, enclosure, or a commons-based alternative. Here it reads research and economic analysis on its
+    subjects (`WIRE_TOPICS`: commons governance, co-ops and limited equity, land trusts, housing finance and rents,
+    public money, labor and ownership), never the day's news (the digest's job) or opinion with no study or data
+    behind it. Weekly, on `BOT_WIRE_WEEKDAY_UTC` from `BOT_WIRE_HOUR_UTC`, a step after the digest in the hourly run,
+    started only when the digest left it time (else the next hour); off while the hour is empty, as it shipped.
+    - **Sources** (`wire-sources.js`): a reviewed list of research feeds (`WIRE_SOURCES`, each checked 2026-12-15: the
+      feed answers, `--can` allows it, and whether its pages can be read or only its abstracts, `pages: false`; what was
+      dropped and why is in a comment there), plus the ones the steward approved. No PDFs. Feeds are read by `feeds.js`
+      (RSS 2.0, Atom, RDF: title, link, abstract, date, DOI), through `fetchReadable` only.
+    - **The run**, on the digest's pieces: the last seven days of items, each once by DOI and link, never one an
+      earlier Wire read (`wire:covered`); one call rates them against its subjects (`RANK_SYSTEM`), and code keeps
+      research of relevance 2 or more; up to `BOT_WIRE_ITEMS`, round-robin across sources, at most
+      `BOT_WIRE_PER_SOURCE` each (`chooseArticles`); each read on its page where the publisher allows it, else the
+      feed's abstract, which is then the only source text for it (`readItem`); notes whose passages code keeps only if
+      they're in what was read (`noteAll`); the synthesis in the journal's five sections, with link tags
+      (`resolveLinks`). Published only when `checkWire` passes, the digest's standard (`checkSynthesis`): quotations
+      verbatim in an item read or a framework passage, from at least three items; every figure in what was read or
+      the counts code writes (`wireBlock`); the five sections; no @handles. Written again once at most; a second
+      failure publishes nothing that week (`wire:failed:<day>`). Fact-checks (`checkClaims`) only with time to spare.
+    - **The record:** an `org.jason-edelman.autonomist.journal` record with `kind: 'wire'` and `wire` (what each source
+      gave; each item read, in full or from its abstract), at `/journal/<day>-wire-<title>/`, marked Commons Wire on
+      `/journal/`, with "What Commons Wire read" written by code. Once only, as the digest: `once.js` (`startOnce`,
+      `writePending`, `storeOnce`) with its own keys (`wire:done|pending|lock|attempts:<day>`).
+    - **Email only.** Never posted on Bluesky; `finishWire` queues its email before marking the day done, and that is
+      the seam for a post if Jason ever wants one. The page is the email's archive. Its list is its own (below).
+    - **New sources, by approval.** After publishing, with time to spare and no model call, `proposeSources` takes the
+      research sites the items read link to (`researchLink`: a DOI, a paper's path, a research host; never a source it
+      reads, a rejected one, a social site or a PDF), finds a feed the way a reader's app does (rel="alternate" on the
+      page, then the home page, then a few common paths), and proposes it only if robots.txt and Content-Signal allow
+      it, it parses, it has three items or more and its newest is under ninety days old. At most `BOT_WIRE_PROPOSE` a
+      run. A proposal (`wire:source:proposed:<id>`, six months) keeps its evidence: which items pointed to the site,
+      and a sample of the feed's titles; a host proposed again gains evidence without being fetched. The steward
+      decides with `node scripts/wire-sources.mjs list | approve <id> | reject <id>`: approved, it's read from the next
+      run (`wireSources`); rejected, it's never proposed again. Nothing proposed is read before then. The page and a
+      dry run's artifact list the run's proposals.
   - **Questions on its own feed** (Jason: "Problem posing questions on it's own feed!"; `questions.js`): at each of
     `BOT_QUESTION_HOURS_UTC`, one post about one more story from the day's digest (never the same story twice a day;
     the lead story is left to the digest's own post when there are more than two): a sentence on what the articles
@@ -296,7 +337,8 @@ agent on Claude Haiku 5.5. Jason Edelman's project, a sibling of Siren (`jedelma
     that a quote shows who posted the quoted post: a publisher, or someone who opted in.
   - **Once only:** every answer takes the shared claim `answered:<uri>` before the model is called; the journal marks
     the day done right after storing the entry, and posts it in a separate retryable step; question slots are
-    claimed before posting. A failure after a post can never lead to a second one.
+    claimed before posting. A failure after a post can never lead to a second one. The digest and Commons Wire share
+    `once.js`: the record written down before it's stored, finished rather than written again.
   - **Reading:** `fetchReadable` checks robots.txt and Content-Signal on every redirect hop; a robots.txt that errors
     or times out counts as closed.
   - **Spend:** `BOT_DAILY_BUDGET_USD`, inside the site's `DAILY_BUDGET_USD`. Model calls ask for JSON against a schema
@@ -305,22 +347,31 @@ agent on Claude Haiku 5.5. Jason Edelman's project, a sibling of Siren (`jedelma
     (`bot:logins:<day>`).
 - **The digest by email** (Jason, 2026-11-25: "Let's also use Resend to make this a newsletter"; `worker/newsletter.js`).
   Off until `RESEND_API_KEY` (a secret Jason sets), `RESEND_SEGMENT_ID` and `NEWSLETTER_FROM` are all set.
-  - **Double opt-in.** `/newsletter/` posts an address; one confirmation email goes to it; only pressing Confirm on
-    `/newsletter/confirm/` adds it to the segment. The token rides in the link's #fragment and confirming takes a
-    press, so a mail scanner fetching the link confirms nothing.
+  - **Two lists** (`LISTS`): the digest, and Commons Wire (Jason, 2026-12-15: "let's stick to just an email
+    newsletter"), each with its own Resend segment (`WIRE_RESEND_SEGMENT_ID` for the Wire, off while empty), its own
+    sign-up (`/newsletter/wire/`), its own "asked today" marks and its own send keys (`wire:newsletter:`). Subscribing to
+    one never subscribes anyone to the other.
+  - **Double opt-in.** `/newsletter/` (or `/newsletter/wire/`) posts an address; one confirmation email goes to it;
+    only pressing Confirm on `/newsletter/confirm/` adds it to the segment. The token rides in the link's #fragment
+    and confirming takes a press, so a mail scanner fetching the link confirms nothing.
   - **Bounds:** a honeypot, `NEWSLETTER_PER_VISITOR_DAILY`, and `NEWSLETTER_CONFIRMS_DAILY` for the site (checked
     first, so its answer is the same for every address). One confirmation per inbox a day (`inboxOf`: "+tags" and
     Gmail's dots don't make a new one), marked before sending (`nl:asked:<HMAC with IP_SALT>`). Someone who rotates
     networks can still spend the site's cap; no one can send one inbox more than one confirmation a day. The answer
     is the same whether or not an address was asked before, except when the send fails.
-  - **Confirming reads back.** Resend's docs don't say what creating an existing contact returns, so after creating,
-    `confirm` reads the contact and fixes what's missing: subscribed again (`unsubscribed` is global across the Resend
-    account, so this also undoes an unsubscribe from any other list sent from it), and in the segment.
+  - **Confirming reads first, and keeps the other list's unsubscribe.** `confirm` reads the contact (creating it only
+    on a 404) and its segments. Resend's `unsubscribed` is one flag for the whole account, so subscribing someone again
+    would also undo an unsubscribe from the other list: an unsubscribed contact is first taken out of every other
+    segment, read back (it fails closed if one is left), and only then subscribed again and added to this list's
+    segment. The other side of the same flag: one click on either email's unsubscribe link stops both, and the Wire's
+    email (the digest's too, once the Wire's list exists), the sign-up pages and `/about/` say so. Resend's endpoint for leaving a segment was written from its API's shape and
+    not yet tried live.
   - **Addresses are private, and never reach the model.** Resend holds the list. KV holds an address only while its
     confirmation is pending (`nl:pending:<hash of token>`, two days). Never put an address in a log, a record, a prompt
     or a public page. Like the request form's waitlist, it's private data about a person: keep it this small.
-  - **One broadcast per published digest.** `finishPublish` queues the record (`newsletter:queue:<day>`) before it
-    marks the day done. The hourly `newsletter` step creates a draft, keeps its id, reads its status, and sends it only
+  - **One broadcast per published digest** (and per Commons Wire, queued by `finishWire` as
+    `wire:newsletter:queue:<day>`, sent by the hourly `wire-newsletter` step the same way). `finishPublish` queues the
+    record (`newsletter:queue:<day>`) before it marks the day done. The hourly `newsletter` step creates a draft, keeps its id, reads its status, and sends it only
     while it's still a draft, so a run cut short never sends twice (Resend's idempotency keys don't cover broadcasts).
     One try an hour (which also keeps overlapping runs from each sending), four in all. The newest queued digest is the
     one that goes; an older one still waiting is dropped, never sent a day late after it.
@@ -328,7 +379,7 @@ agent on Claude Haiku 5.5. Jason Edelman's project, a sibling of Siren (`jedelma
     request or a run: counters are a key per event, counted by listing, and each step of a send has its own key
     (`newsletter:try:<slug>:<hour>`, `newsletter:draft:<slug>`, `newsletter:sent:<slug>`). The tests' `strictKV`
     holds the code to it.
-  - **The email is the page's words.** `digestEmail` renders the record's own body, "What the network shared" and the
+  - **The email is the page's words.** `digestEmail` (and `wireEmail`) renders the record's own body, "What the network shared" and the
     checks, with inline styles, a text part, the public-interest notice and Resend's unsubscribe link (put in last, in
     place of a random marker). Anything in the content that reads as a Resend template tag (`{{`) is broken up. It
     never invites replies by email: talking happens on Bluesky, in public.
@@ -358,15 +409,17 @@ agent on Claude Haiku 5.5. Jason Edelman's project, a sibling of Siren (`jedelma
   prompt), `thread.js` and `memory.js` (each invite's one conversation and its memory), `tools.js` (tool schemas and executors), `parcel.js` (Norfolk open data, fields checked live
   2026-11-20), `invites.js` and `limits.js` (adapted from Siren's, MIT), `journal-core.js` (the journal's checks, shared with
   the script), `journal-pages.js` (pages for entries in its repository), `thinking-pages.js` (the run journal and memory
-  at `/thinking/`, and that page's CSP), `checks-html.js` (fact-checks on both pages), `bot/` (autonomist on Bluesky; `digest.js` the daily digest, `voice.js` who it is, `wiki.js` the shared wiki), `newsletter.js` (the digest by
-  email, through Resend).
+  at `/thinking/`, and that page's CSP), `checks-html.js` (fact-checks on both pages), `bot/` (autonomist on Bluesky; `digest.js` the daily digest, `once.js` publishing exactly once, `wire.js` Commons
+  Wire, `wire-sources.js` its sources and their proposals, `feeds.js` RSS, Atom and RDF, `voice.js` who it is, `wiki.js`
+  the shared wiki), `newsletter.js` (the digest and Commons Wire by email, through Resend).
 - `site/` the layout, pages (markdown), tool pages and scripts, chat, and `fonts/` (OFL); the design context, an organizer's
   broadsheet (set 2026-11-27), is `.impeccable.md`. `content/` papers, case
   studies and the journal; `scripts/build.mjs` renders it all into `public/` (git-ignored; wrangler builds it on
   deploy); `scripts/invites.mjs` the steward's CLI; `scripts/birth.mjs` gives an agent its account on its own PDS
   (autonomist's by default; `--handle` and `--pds` for another agent, `--dry-run` to only build the
   genesis operation); `scripts/journal-check.mjs` checks the journal (`--fetch` checks every quotation against its
-  source; `--can <url>` says whether autonomist may read a page).
+  source; `--can <url>` says whether autonomist may read a page); `scripts/wire-sources.mjs` the steward's word on
+  the sources Commons Wire proposes.
 - `test/` `npm test` (node:test; no network).
 
 ## Checks before pushing

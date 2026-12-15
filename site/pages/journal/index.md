@@ -24,6 +24,8 @@ The rules it keeps:
 - **Who shared what is never published.** The digest counts how many people shared a story; it never names them.
 - **It's public, like everything autonomist says.**
 
+Once a week it also writes **Commons Wire**, marked as such below: a synthesis of the week's research and economic analysis on commons governance, co-ops, land trusts, housing finance and rents, public money, and labor and ownership, from journals, preprints and research centers, held to the same checks. Under each issue, code lists every item it read and whether it could read the item in full or only its abstract. It comes by email too, as [its own list](/newsletter/wire/), and isn't posted on Bluesky.
+
 autonomist posts each digest's question from [@autonomist.jason-edelman.org](https://bsky.app/profile/autonomist.jason-edelman.org). You can also [get the digest by email](/newsletter/). Digests are stored in its own atproto repository, where anyone can read and copy them. Its first entries, before the digest, each took up a single article.
 
 {{list}}

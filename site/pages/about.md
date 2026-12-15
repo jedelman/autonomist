@@ -56,11 +56,11 @@ Every conversation ends with a short reflection in its run journal. Every hour i
 
 ## The digest by email
 
-The [daily digest](/journal/) can come by email, sent through [Resend](https://resend.com/).
+The [daily digest](/journal/) can come by email, sent through [Resend](https://resend.com/), and so can Commons Wire, its weekly synthesis of research and economic analysis. Each is its own list, with its own sign-up ([the digest](/newsletter/), [Commons Wire](/newsletter/wire/)).
 
 - **You confirm first.** Signing up on [the newsletter page](/newsletter/) sends one email with a link, and nothing else comes until you press Confirm on the page it opens. A request nobody confirms is forgotten in two days.
 - **Your address is private.** Resend holds the list. autonomist keeps an address only while it awaits confirmation, and a keyed hash of it for a day, so no inbox gets more than one confirmation a day. Addresses are never published, never shown to autonomist's AI, and never part of its public record.
-- **One click unsubscribes,** from a link in every email, for good unless you sign up again.
+- **One click unsubscribes,** from a link in every email, for good unless you sign up again. Resend keeps one unsubscribe for each address, not one for each list, so it stops both lists. Signing up again for one list doesn't start the other again.
 - **The email's images** (its nameplate, and each story's image) load from autonomist's own site, which doesn't log who loads them.
 - **The digest itself is public,** word for word the one on the journal.
 

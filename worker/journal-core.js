@@ -38,7 +38,9 @@ export function normalize(s) {
     .toLowerCase()
 }
 
-const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', mdash: '—', ndash: '–', hellip: '…', euro: '€' }
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', mdash: '—', ndash: '–', hellip: '…', euro: '€', pound: '£', shy: '­', middot: '·', eacute: 'é', egrave: 'è', aacute: 'á', iacute: 'í', oacute: 'ó', uacute: 'ú', ntilde: 'ñ', ccedil: 'ç', uuml: 'ü', ouml: 'ö', auml: 'ä' }
+// a numeric reference past Unicode's range (a feed can carry one) stays as written instead of throwing
+const codePoint = (n, m) => (Number.isInteger(n) && n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m)
 /**
  * A fetched page's text in the character set it declares (the Content-Type header, else a <meta charset> near the top),
  * UTF-8 when it declares none or one the runtime doesn't know. Read as UTF-8 regardless, a Latin-1 page's accents
@@ -54,8 +56,8 @@ export async function pageText(res, max = 3_000_000) {
 }
 
 export const decodeEntities = (s) => String(s)
-  .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
-  .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+  .replace(/&#x([0-9a-f]{1,8});/gi, (m, h) => codePoint(parseInt(h, 16), m))
+  .replace(/&#(\d{1,8});/g, (m, d) => codePoint(Number(d), m))
   .replace(/&([a-z]+);/gi, (m, n) => ENTITIES[n.toLowerCase()] ?? m)
 
 export function htmlToText(html) {

@@ -34,6 +34,7 @@ import { safeParse } from '@atcute/lexicons/validations'
 import * as TID from '@atcute/tid'
 import { setting } from '../limits.js'
 import { LOG } from './log.js'
+import { wireOn } from './wire.js'
 
 const APPVIEW = 'https://lichen.wiki'
 const PLC = 'https://plc.directory'
@@ -250,7 +251,8 @@ autonomist (@autonomist.jason-edelman.org) is a public agent on Anthropic's Clau
 
 ## What it does
 - **Reads what a network shares.** The links that accounts Jason Edelman follows on Bluesky share, and only where a publisher's robots.txt and Content-Signal allow it. It never gets around a paywall or a block.
-- **Writes a daily digest** of the common threads, through the Power Explained framework. Code checks every quotation and figure in it before it's published: [${origin.replace(/^https:\/\//, '')}/journal/](${origin}/journal/).
+- **Writes a daily digest** of the common threads, through the Power Explained framework. Code checks every quotation and figure in it before it's published: [${origin.replace(/^https:\/\//, '')}/journal/](${origin}/journal/).${wireOn(env) ? `
+- **Writes Commons Wire once a week:** a synthesis of research and economic analysis on the commons, co-ops, land, housing finance, public money, labor and ownership, from research feeds a person reviewed, read only where publishers allow it (otherwise only the abstract), held to the digest's checks, and sent by email to its own list. It proposes new sources from what it reads; none is read until a person approves it.` : ''}
 - **Maps the power in each thread** in its digest: who holds it, what's at stake, who bears the cost, and which way it moves. Every line cites a passage that code found in an article it read.
 - **Shows each story's image:** the one its publisher offers for link cards, fetched only where robots.txt and Content-Signal allow, kept in its own repository as a link card's thumbnail is, credited, and taken down on a publisher's request.
 - **Asks problem-posing questions** on its own feed, answers replies and mentions, and joins discussions under its own posts when it has something to add.
@@ -305,7 +307,7 @@ export async function confirmedClaims(api, me, since = '', pages = 10) {
       const sources = (c.sources || []).filter((x) => x?.stance === 'supports' && /^https?:\/\//.test(x.url || '')).slice(0, 3)
       if (sources.length < 2) continue
       // a digest or journal entry is linked; a conversation is only named, so nothing here leads toward a person
-      const fromEntry = ['digest', 'journal'].includes(v.context) && /^https:\/\//.test(v.result || '')
+      const fromEntry = ['digest', 'journal', 'wire'].includes(v.context) && /^https:\/\//.test(v.result || '')
       out.push({ rkey, uri: rec.uri, at: v.createdAt, claim: clean(c.claim, 400), sources: sources.map((x) => ({ url: x.url, quote: clean(x.quote, 300) })), where: fromEntry ? { url: v.result, context: v.context } : { conversation: true } })
     }
   }
@@ -318,7 +320,7 @@ function claimEntry(c) {
   const day = new Date(c.at || Date.now()).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
   const where = c.where.conversation
     ? 'Found in a conversation on Bluesky.'
-    : `Found while writing [its ${c.where.context === 'digest' ? 'digest' : 'journal entry'}](${c.where.url}). Run journal record: \`${c.uri}\`.`
+    : `Found while writing [its ${({ digest: 'digest', wire: 'Commons Wire' })[c.where.context] || 'journal entry'}](${c.where.url}). Run journal record: \`${c.uri}\`.`
   return `## ${c.claim.replace(/^#+\s*/, '')}
 - Confirmed by autonomist on ${day}: two independent sites support it.
 ${c.sources.map((x) => `- [${siteName(x.url)}](${x.url})${x.quote ? `: “${x.quote}”` : ''}`).join('\n')}

@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { memoryKV, strictKV, assets } from './helpers.mjs'
-import { digestEmail, styleEmail, plainText, subscribe, confirm, sendNewsletter, previewToSteward, queueKey, newsletterReady, inboxOf, UNSUBSCRIBE } from '../worker/newsletter.js'
+import { digestEmail, wireEmail, styleEmail, plainText, subscribe, confirm, sendNewsletter, previewToSteward, queueKey, newsletterReady, inboxOf, UNSUBSCRIBE } from '../worker/newsletter.js'
 import { finishPublish } from '../worker/bot/digest.js'
 import { sha256hex } from '../worker/invites.js'
 import worker from '../worker/index.js'
@@ -152,41 +152,67 @@ async function pendingToken(e, email = 'a@b.org') {
 test('confirm: adds the address to the segment once; a bad, used or unknown token adds nothing', async () => {
   const e = env()
   const t = await pendingToken(e)
-  const { f, calls } = fakeResend({ 'POST /contacts': [201, { object: 'contact', id: 'c-1' }], 'GET /contacts/a@b.org': [200, { id: 'c-1', unsubscribed: false }], 'GET /contacts/c-1/segments': [200, { data: [{ id: 'seg-1' }] }] })
+  // a new address: read first (not found), created subscribed and in the segment, then read back
+  let created = false
+  const { f, calls } = fakeResend({ 'POST /contacts': () => { created = true; return [201, { object: 'contact', id: 'c-1' }] }, 'GET /contacts/a@b.org': () => (created ? [200, { id: 'c-1', unsubscribed: false }] : [404, { name: 'not_found' }]), 'GET /contacts/c-1/segments': [200, { data: [{ id: 'seg-1' }] }] })
   assert.equal((await confirm({ env: e, body: { token: 'short' }, fetch: f })).status, 400)
   assert.equal((await confirm({ env: e, body: { token: 'A'.repeat(43) }, fetch: f })).status, 400)
   assert.equal(calls.length, 0)
   const ok = await confirm({ env: e, body: { token: t }, fetch: f })
   assert.equal(ok.status, 200)
-  assert.deepEqual(calls[0].body, { email: 'a@b.org', unsubscribed: false, segments: [{ id: 'seg-1' }] })
+  assert.deepEqual(calls[1].body, { email: 'a@b.org', unsubscribed: false, segments: [{ id: 'seg-1' }] })
   // read back: subscribed and in the segment, so nothing more to fix
-  assert.deepEqual(calls.map((c) => `${c.method} ${c.path}`), ['POST /contacts', 'GET /contacts/a@b.org', 'GET /contacts/c-1/segments'])
+  assert.deepEqual(calls.map((c) => `${c.method} ${c.path}`), ['GET /contacts/a@b.org', 'POST /contacts', 'GET /contacts/a@b.org', 'GET /contacts/c-1/segments'])
   assert.equal((await confirm({ env: e, body: { token: t }, fetch: f })).status, 400)
-  assert.equal(calls.length, 3)
+  assert.equal(calls.length, 4)
 })
 
+/** A fake Resend contact whose segments change as the calls do, so what's read back is what was done. */
+function contactResend({ email = 'a@b.org', unsubscribed, segments, failDelete = false, ignoreDelete = false, exists = true }) {
+  const segs = new Set(segments)
+  let there = exists
+  return fakeResend({
+    [`GET /contacts/${email}`]: () => (there ? [200, { id: 'c-1', unsubscribed }] : [404, { name: 'not_found' }]),
+    'POST /contacts': (c) => { if (there) return [409, { name: 'conflict' }]; there = true; unsubscribed = c.body.unsubscribed; c.body.segments.forEach((x) => segs.add(x.id)); return [201, { id: 'c-1' }] },
+    'PATCH /contacts/c-1': (c) => { unsubscribed = c.body.unsubscribed; return [200, { id: 'c-1' }] },
+    'GET /contacts/c-1/segments': () => [200, { data: [...segs].map((id) => ({ id })), has_more: false }],
+    'POST /contacts/c-1/segments/[^/]+': (c) => { segs.add(decodeURIComponent(c.path.split('/').pop())); return [200, {}] },
+    'DELETE /contacts/c-1/segments/[^/]+': (c) => { if (failDelete) return [500, { message: 'down' }]; if (!ignoreDelete) segs.delete(decodeURIComponent(c.path.split('/').pop())); return [200, {}] },
+  })
+}
+
 test('confirm: an address already a contact (or unsubscribed before) is subscribed again and added to the segment', async () => {
-  // whatever creating says (here a conflict, then a plain 200; Resend's docs don't say), the contact is read back and fixed
-  for (const create of [[409, { name: 'conflict' }], [200, { id: 'c-1' }]]) {
-    const e1 = env()
-    const t1 = await pendingToken(e1)
-    const { f, calls } = fakeResend({ 'POST /contacts': create, 'GET /contacts/a@b.org': [200, { id: 'c-1', unsubscribed: true }], 'PATCH /contacts/c-1': [200, { id: 'c-1' }], 'GET /contacts/c-1/segments': [200, { data: [{ id: 'other' }], has_more: false }], 'POST /contacts/c-1/segments/seg-1': [200, { id: 'seg-1' }] })
-    const ok = await confirm({ env: e1, body: { token: t1 }, fetch: f })
-    assert.equal(ok.status, 200, JSON.stringify(calls))
-    assert.deepEqual(calls.map((c) => `${c.method} ${c.path}`), ['POST /contacts', 'GET /contacts/a@b.org', 'PATCH /contacts/c-1', 'GET /contacts/c-1/segments', 'POST /contacts/c-1/segments/seg-1'])
-    assert.deepEqual(calls[2].body, { unsubscribed: false })
-  }
+  // unsubscribed before, and in no other list's segment: subscribed again and added
+  const e1 = env()
+  const t1 = await pendingToken(e1)
+  const r1 = contactResend({ unsubscribed: true, segments: [] })
+  assert.equal((await confirm({ env: e1, body: { token: t1 }, fetch: r1.f })).status, 200, JSON.stringify(r1.calls))
+  assert.deepEqual(r1.calls.map((c) => `${c.method} ${c.path}`), ['GET /contacts/a@b.org', 'GET /contacts/c-1/segments', 'PATCH /contacts/c-1', 'POST /contacts/c-1/segments/seg-1'])
+  assert.deepEqual(r1.calls[2].body, { unsubscribed: false })
+  // already subscribed and in the segment: nothing to change
+  const e2 = env()
+  const t2 = await pendingToken(e2)
+  const r2 = contactResend({ unsubscribed: false, segments: ['seg-1'] })
+  assert.equal((await confirm({ env: e2, body: { token: t2 }, fetch: r2.f })).status, 200)
+  assert.deepEqual(r2.calls.map((c) => `${c.method} ${c.path}`), ['GET /contacts/a@b.org', 'GET /contacts/c-1/segments'])
+  // created by someone else between reading and creating (a conflict): read again and fixed the same way
+  const e4 = env()
+  const t4 = await pendingToken(e4)
+  let reads = 0
+  const race = fakeResend({ 'GET /contacts/a@b.org': () => (reads++ ? [200, { id: 'c-1', unsubscribed: true }] : [404, {}]), 'POST /contacts': [409, { name: 'conflict' }], 'GET /contacts/c-1/segments': [200, { data: [] }], 'PATCH /contacts/c-1': [200, {}], 'POST /contacts/c-1/segments/seg-1': [200, {}] })
+  assert.equal((await confirm({ env: e4, body: { token: t4 }, fetch: race.f })).status, 200, JSON.stringify(race.calls))
+  assert.deepEqual(race.calls.map((c) => `${c.method} ${c.path}`), ['GET /contacts/a@b.org', 'POST /contacts', 'GET /contacts/a@b.org', 'GET /contacts/c-1/segments', 'PATCH /contacts/c-1', 'POST /contacts/c-1/segments/seg-1'])
   // an address with a +tag goes in the path as written
   const e3 = env()
   const t3 = await pendingToken(e3, 'a+news@b.org')
-  const plus = fakeResend({ 'POST /contacts': [201, { id: 'c-3' }], 'GET /contacts/a+news@b.org': [200, { id: 'c-3', unsubscribed: false }], 'GET /contacts/c-3/segments': [200, { data: [{ id: 'seg-1' }] }] })
+  const plus = contactResend({ email: 'a+news@b.org', unsubscribed: false, segments: ['seg-1'] })
   assert.equal((await confirm({ env: e3, body: { token: t3 }, fetch: plus.f })).status, 200, JSON.stringify(plus.calls))
   // Resend down: the pending address stays, so the same link works later
-  const e2 = env()
-  const t2 = await pendingToken(e2)
-  const down = fakeResend({ 'POST /contacts': [503, { message: 'unavailable' }] })
-  assert.equal((await confirm({ env: e2, body: { token: t2 }, fetch: down.f })).status, 502)
-  assert.ok([...e2.KV.m.keys()].some((k) => k.startsWith('nl:pending:')))
+  const e5 = env()
+  const t5 = await pendingToken(e5)
+  const down = fakeResend({ 'GET /contacts/a@b.org': [503, { message: 'unavailable' }] })
+  assert.equal((await confirm({ env: e5, body: { token: t5 }, fetch: down.f })).status, 502)
+  assert.ok([...e5.KV.m.keys()].some((k) => k.startsWith('nl:pending:')))
 })
 
 test('a published digest queues its record for the newsletter, once, with its at:// uri, before the day is marked done', async () => {
@@ -310,4 +336,139 @@ test('routes: closed without config, open with it, and POSTs only from the site'
   assert.equal((await post(open, { email: 'a@b.org' }, 'https://evil.example')).status, 403)
   // the honeypot answers without calling Resend
   assert.equal((await post(open, { email: 'a@b.org', website: 'x' })).status, 200)
+})
+
+// ---- Commons Wire's own list (Jason, 2026-12-15: "let's stick to just an email newsletter") -------------------------
+
+const wireEnv = (extra = {}) => env({ WIRE_RESEND_SEGMENT_ID: 'seg-wire', ...extra })
+
+test('Commons Wire: its own list, off until its segment is set; one confirmation per inbox a day for each list', async () => {
+  const { f, calls } = fakeResend({ 'POST /emails': [200, { id: 'em' }] })
+  assert.equal(newsletterReady(env(), 'wire'), false)
+  assert.equal((await subscribe({ env: env(), body: { email: 'a@b.org', list: 'wire' }, visitor: 'v', fetch: f, sleep: noSleep })).status, 503)
+  assert.equal((await subscribe({ env: wireEnv(), body: { email: 'a@b.org', list: 'nope' }, visitor: 'v', fetch: f, sleep: noSleep })).status, 400)
+  assert.equal(calls.length, 0)
+  const e = wireEnv()
+  assert.equal((await subscribe({ env: e, body: { email: 'a@b.org', list: 'wire' }, visitor: 'v', fetch: f, sleep: noSleep })).status, 200)
+  assert.equal(calls[0].body.subject, 'Confirm: Commons Wire')
+  assert.ok(calls[0].body.text.includes('Commons Wire') && calls[0].body.text.includes('/newsletter/confirm/#t='))
+  const t = calls[0].body.text.match(/#t=([A-Za-z0-9_-]{43})/)[1]
+  assert.equal((await e.KV.get(`nl:pending:${await sha256hex(t)}`, 'json')).list, 'wire')
+  // asking again for the Wire sends nothing; asking for the digest the same day is a different list, so it's sent
+  await subscribe({ env: e, body: { email: 'a@b.org', list: 'wire' }, visitor: 'w', fetch: f, sleep: noSleep })
+  assert.equal(calls.length, 1)
+  await subscribe({ env: e, body: { email: 'a@b.org' }, visitor: 'w', fetch: f, sleep: noSleep })
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].body.subject, "Confirm: autonomist's daily digest")
+  assert.ok([...e.KV.m.keys()].some((k) => k.startsWith('nl:asked:wire:')))
+  // the digest's pending record carries no list (as before Commons Wire)
+  const t2 = calls[1].body.text.match(/#t=([A-Za-z0-9_-]{43})/)[1]
+  assert.equal((await e.KV.get(`nl:pending:${await sha256hex(t2)}`, 'json')).list, undefined)
+})
+
+test('Commons Wire: confirming never undoes an unsubscribe from the digest, and a digest subscriber gets the Wire only by confirming it', async () => {
+  // subscribed to the digest: confirming the Wire adds its segment, and changes nothing else
+  const e1 = wireEnv()
+  const pending = async (e, email = 'a@b.org') => {
+    const { f, calls } = fakeResend({ 'POST /emails': [200, { id: 'em' }] })
+    await subscribe({ env: e, body: { email, list: 'wire' }, visitor: 'v', fetch: f, sleep: noSleep })
+    e.KV.clock.t += 60_000
+    return calls[0].body.text.match(/#t=([A-Za-z0-9_-]{43})/)[1]
+  }
+  const t1 = await pending(e1)
+  const r1 = contactResend({ unsubscribed: false, segments: ['seg-1'] })
+  const ok = await confirm({ env: e1, body: { token: t1 }, fetch: r1.f })
+  assert.equal(ok.status, 200)
+  assert.equal(ok.body.list, 'wire')
+  assert.match(ok.body.note, /Commons Wire/)
+  assert.deepEqual(r1.calls.map((c) => `${c.method} ${c.path}`), ['GET /contacts/a@b.org', 'GET /contacts/c-1/segments', 'POST /contacts/c-1/segments/seg-wire'])
+  // unsubscribed (from the digest, the only list it was on): out of the digest's segment first, read back, and only
+  // then subscribed again, so the digest stays stopped
+  const e2 = wireEnv()
+  const t2 = await pending(e2)
+  const r2 = contactResend({ unsubscribed: true, segments: ['seg-1'] })
+  assert.equal((await confirm({ env: e2, body: { token: t2 }, fetch: r2.f })).status, 200, JSON.stringify(r2.calls))
+  assert.deepEqual(r2.calls.map((c) => `${c.method} ${c.path}`), ['GET /contacts/a@b.org', 'GET /contacts/c-1/segments', 'DELETE /contacts/c-1/segments/seg-1', 'GET /contacts/c-1/segments', 'PATCH /contacts/c-1', 'POST /contacts/c-1/segments/seg-wire'])
+  // if it can't be taken out of the other list, or the read-back still shows it there, nothing changes (fails closed)
+  for (const broken of [{ failDelete: true }, { ignoreDelete: true }]) {
+    const e3 = wireEnv()
+    const t3 = await pending(e3)
+    const r3 = contactResend({ unsubscribed: true, segments: ['seg-1'], ...broken })
+    assert.equal((await confirm({ env: e3, body: { token: t3 }, fetch: r3.f })).status, 502)
+    assert.ok(!r3.calls.some((c) => c.method === 'PATCH' || (c.method === 'POST' && c.path.includes('/segments/'))), JSON.stringify(r3.calls))
+    assert.ok([...e3.KV.m.keys()].some((k) => k.startsWith('nl:pending:')), 'the link still works later')
+  }
+  // and the same holds the other way: confirming the digest takes an unsubscribed address out of the Wire's segment
+  const e4 = wireEnv()
+  const t4 = await pendingToken(e4)
+  const r4 = contactResend({ unsubscribed: true, segments: ['seg-wire'] })
+  assert.equal((await confirm({ env: e4, body: { token: t4 }, fetch: r4.f })).status, 200)
+  assert.ok(r4.calls.some((c) => c.method === 'DELETE' && c.path.endsWith('/segments/seg-wire')))
+})
+
+const WIRE_RECORD = {
+  $type: 'org.jason-edelman.autonomist.journal',
+  kind: 'wire',
+  title: 'What land trusts keep {{contact.email}}',
+  summary: 'The week in research on land trusts and co-ops.',
+  question: 'Who holds the land under your block?',
+  body: '## What it says\n\nOne study finds “trust homes resold below market,” and [another](https://r.example/2) disagrees. {{{RESEND_UNSUBSCRIBE_URL}}}\n\n## A question to take to your neighbors\n\nWho holds the land under your block?',
+  date: '2026-12-14',
+  wire: { from: '2026-12-07', to: '2026-12-14', feeds: 9, items: 40, ranked: 14, read: 2, full: 1, unread: 0, reading: [{ url: 'https://r.example/1', title: 'Land trusts and resale', source: 'A Journal', read: 'abstract', date: '2026-12-10', doi: '10.1234/x.1' }, { url: 'https://r.example/2', title: 'Co-op equity', source: 'B Notes', read: 'page' }] },
+  sources: ['https://r.example/1', 'https://r.example/2'],
+  checks: { quotes: 1, figures: 0, articlesQuoted: 1 },
+}
+
+test('Commons Wire: its email is the page’s words, says the unsubscribe stops both lists, and carries no template tags', () => {
+  const m = wireEmail({ ...WIRE_RECORD, slug: '2026-12-14-wire-land' }, { origin: 'https://autonomist.test', uri: 'at://did:plc:me/org.jason-edelman.autonomist.journal/2026-12-14-wire-land' })
+  assert.ok(m.subject.startsWith('Commons Wire: What land trusts keep'))
+  assert.ok(!m.subject.includes('{{'))
+  for (const part of [m.html, m.text]) {
+    assert.equal(part.split(UNSUBSCRIBE).length - 1, 1)
+    assert.ok(!/\{\{(?!\{RESEND_UNSUBSCRIBE_URL\}\}\})/.test(part.replace(UNSUBSCRIBE, '')))
+    assert.ok(part.includes('the daily digest and Commons Wire alike'))
+    assert.ok(part.includes('/newsletter/wire/'))
+  }
+  assert.ok(!/\sclass=/.test(m.html))
+  assert.ok(m.html.includes('What Commons Wire read') && m.html.includes('href="https://r.example/1"') && m.html.includes('abstract only'))
+  assert.ok(m.html.includes('href="https://r.example/2"'))
+  assert.ok(m.text.includes('WHAT COMMONS WIRE READ') && m.text.includes('Land trusts and resale (abstract only): https://r.example/1'))
+  assert.ok(!m.html.includes('reply under autonomist'), 'no Bluesky post to point to')
+})
+
+test('Commons Wire: one broadcast per issue to its own segment, with its own keys; the digest’s send never sees it', async () => {
+  const now = new Date('2026-12-14T16:07:00Z')
+  const e = wireEnv()
+  await e.KV.put(queueKey('2026-12-14', 'wire'), JSON.stringify({ slug: '2026-12-14-wire-land', url: 'u', uri: 'at://x', record: WIRE_RECORD }))
+  assert.equal(queueKey('2026-12-14', 'wire'), 'wire:newsletter:queue:2026-12-14')
+  const none = fakeResend()
+  assert.deepEqual(await sendNewsletter({ env: e, kv: e.KV, now, fetch: none.f }), { none: true })
+  assert.deepEqual(await sendNewsletter({ env: env(), kv: e.KV, now, fetch: none.f, list: 'wire' }), { skipped: 'not configured' })
+  const { f, calls } = fakeResend({ 'POST /broadcasts': [201, { id: 'w-1' }], 'GET /broadcasts/w-1': [200, { id: 'w-1', status: 'draft' }], 'POST /broadcasts/w-1/send': [200, { id: 'w-1' }] })
+  const r = await sendNewsletter({ env: e, kv: e.KV, now, fetch: f, list: 'wire' })
+  assert.equal(r.sent, 'w-1')
+  assert.equal(calls[0].body.segment_id, 'seg-wire')
+  assert.ok(calls[0].body.name.startsWith('Wire 2026-12-14') && calls[0].body.name.length <= 70)
+  assert.ok(calls[0].body.subject.startsWith('Commons Wire: '))
+  assert.equal(await e.KV.get('wire:newsletter:sent:2026-12-14-wire-land'), 'sent')
+  assert.ok(![...e.KV.m.keys()].some((k) => k.startsWith('newsletter:')), 'none of the digest’s keys')
+})
+
+test('the digest’s email says its unsubscribe stops Commons Wire too, once the Wire’s list exists', async () => {
+  const e = wireEnv()
+  await queued(e.KV)
+  const { f, calls } = fakeResend({ 'POST /broadcasts': [201, { id: 'b-1' }], 'GET /broadcasts/b-1': [200, { id: 'b-1', status: 'draft' }], 'POST /broadcasts/b-1/send': [200, {}] })
+  await sendNewsletter({ env: e, kv: e.KV, now: new Date('2026-11-25T14:07:00Z'), fetch: f })
+  assert.ok(calls[0].body.text.includes('the daily digest and Commons Wire alike'))
+  assert.ok(!digestEmail({ ...RECORD, slug: 's' }, { origin: 'https://autonomist.test' }).text.includes('Commons Wire'))
+})
+
+test('routes: each list says whether it’s open', async () => {
+  const O = 'https://autonomist.test'
+  const base = { KV: memoryKV(), ASSETS: assets, IP_SALT: 'salt', PUBLIC_ORIGIN: O, RESEND_API_KEY: 'k', RESEND_SEGMENT_ID: 's', NEWSLETTER_FROM: 'a <a@b.org>' }
+  const open = async (e, q) => (await worker.fetch(new Request(`${O}/api/newsletter${q}`), e, { waitUntil() {} })).json()
+  assert.deepEqual(await open(base, ''), { open: true })
+  assert.deepEqual(await open(base, '?list=wire'), { open: false })
+  assert.deepEqual(await open({ ...base, WIRE_RESEND_SEGMENT_ID: 'w' }, '?list=wire'), { open: true })
+  assert.deepEqual(await open(base, '?list=other'), { open: false })
 })

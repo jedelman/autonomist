@@ -1,7 +1,7 @@
 // autonomist's life on Bluesky, run by two crons. Every five minutes: mentions and replies, the discussions under its
 // own posts (join in or listen), questions on opted-in people's posts (from its home feed), and a few of Jason's
 // follows read for links. Hourly also: the opted-in are followed or unfollowed, and their notes written. Hourly (at :07): the follow list (daily), the opt-in sweep, the journal entry (daily,
-// from BOT_JOURNAL_HOUR_UTC), a problem-posing question on its own feed (at each of BOT_QUESTION_HOURS_UTC), and the
+// from BOT_JOURNAL_HOUR_UTC), Commons Wire (weekly, wire.js), a problem-posing question on its own feed (at each of BOT_QUESTION_HOURS_UTC), and the
 // community memory folded from the run journal's new reflections (log.js). Chat answers are reflected on every five
 // minutes. The pinned opt-in post is made once, by whichever runs first.
 // Off unless BOT_ENABLED is "true". Each step logs one line of JSON and never stops the others.
@@ -17,6 +17,7 @@ import { drainChatReflections, foldMemory } from './log.js'
 import { runDream } from './dream.js'
 import { recheckEntries } from './journal.js'
 import { runDigest } from './digest.js'
+import { runWire, wireDue } from './wire.js'
 import { maybeDryRun, scheduledDry } from './dry.js'
 import { maybeConsult } from './consult.js'
 import { sendNewsletter } from '../newsletter.js'
@@ -85,6 +86,15 @@ export async function runBot(env, event, { pdsFetch, create } = {}) {
     }
     // the digest by email (newsletter.js): a published digest's broadcast, once; nothing without Resend's config
     await step('newsletter', () => sendNewsletter({ env, kv, now }))
+    // Commons Wire, weekly (wire.js): on its weekday from BOT_WIRE_HOUR_UTC (empty: off), after the digest and only
+    // when the digest left time for it; otherwise the next hour of its day. BOT_DRY="wire" makes it a dry run.
+    if (wireDue(env, now)) {
+      if (dry.has('wire')) await step('wire', async () => scheduledDry({ env, kv, api, model, what: 'wire', now, shell: await shell() }))
+      else if (Date.now() < started + 4 * 60_000) await step('wire', () => runWire({ env, kv, api, model, day, deadline: started + 12 * 60_000 }))
+      else console.log(JSON.stringify({ bot: 'wire', ok: true, result: { skipped: 'too late in this run; the next hour' } }))
+    }
+    // its email to its own list, once (nothing without WIRE_RESEND_SEGMENT_ID)
+    await step('wire-newsletter', () => sendNewsletter({ env, kv, now, list: 'wire' }))
     await step('acquaint', () => runAcquaint({ env, kv, api, model, deadline: started + 9 * 60_000 }))
     // the rest only with time left on the cron's fifteen minutes; what's skipped runs at the next hour
     const inTime = (name, fn) => (Date.now() < started + 12 * 60_000 ? step(name, fn) : console.log(JSON.stringify({ bot: name, ok: true, result: { skipped: 'out of time this run' } })))

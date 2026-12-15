@@ -126,11 +126,12 @@ export function readingHtml(wire) {
   const bySource = new Map()
   for (const a of items) bySource.set(String(a.source || ''), [...(bySource.get(String(a.source || '')) || []), a])
   const li = [...bySource].map(([source, as]) => `<li><p><strong>${esc(source)}</strong> <span class="muted">· ${num(as.length)} item${as.length === 1 ? '' : 's'}</span></p><ul>${as.map((a) => `<li><a href="${esc(a.url)}">${esc(a.title || a.url)}</a> <span class="muted">(${a.read === 'page' ? 'read in full' : 'abstract only'}${/^\d{4}-\d{2}-\d{2}$/.test(a.date || '') ? `, ${esc(a.date)}` : ''}${a.doi ? `, doi:${esc(a.doi)}` : ''})</span></li>`).join('')}</ul></li>`).join('')
-  const proposed = (Array.isArray(wire.proposed) ? wire.proposed : []).filter((p) => p?.name)
+  // proposals are unreviewed, so only their host (from the feed's address, by code) and a count are shown
+  const proposed = (Array.isArray(wire.proposed) ? wire.proposed : []).filter((p) => /^[a-z0-9.-]+$/i.test(String(p?.host || '')))
   return `<h2 id="what-commons-wire-read">What Commons Wire read</h2>
 <p class="muted">From ${esc(wire.from || '')} to ${esc(wire.to || '')}, autonomist read the feeds of ${num(wire.feeds)} research sources and found ${num(wire.items)} new items. It ranked them against Commons Wire's subjects and read ${num(wire.read)}: ${num(wire.full)} in full and ${num(Number(wire.read || 0) - Number(wire.full || 0))} from the abstract alone, where a publisher's pages are closed to it or offer no more. It reads each only where its publisher allows it.</p>
 <ul class="network">${li}</ul>
-${proposed.length ? `<p class="muted">What it read points to research it doesn't follow yet. It proposed ${proposed.map((p) => esc(p.name)).join(', ')} as new sources; none is read until its steward approves it.</p>
+${proposed.length ? `<p class="muted">What it read points to research it doesn't follow yet. It proposed ${num(proposed.length)} new source${proposed.length === 1 ? '' : 's'}, by site: ${proposed.map((p) => `${esc(p.host)} (linked from ${num(p.pointedBy)} item${Number(p.pointedBy) === 1 ? '' : 's'} it read)`).join(', ')}. None is read until its steward approves it.</p>
 ` : ''}`
 }
 

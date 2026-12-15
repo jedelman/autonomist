@@ -4,6 +4,7 @@
 // session the proxy supplies it: CLOUDFLARE_API_TOKEN=proxy-injected).
 //
 //   node scripts/dry-run.mjs request [digest,questions | dream | notes | wire | all]
+//     (all: every daily pipeline; Commons Wire runs only when it's named)
 //   node scripts/dry-run.mjs list
 //   node scripts/dry-run.mjs fetch [<id> | latest] [--wait]     writes dry-runs/<id>/ (git-ignored)
 //

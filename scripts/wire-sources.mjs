@@ -12,6 +12,7 @@
 // The reviewed list in code (WIRE_SOURCES) is changed only in the repository.
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { approvalProblem } from '../worker/bot/wire-sources.js'
 
 const toml = readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8')
 const NS = toml.match(/binding = "KV"\s*\nid = "([0-9a-f]{32})"/)?.[1]
@@ -50,6 +51,9 @@ if (cmd === 'list') {
   if (!p?.feed) { console.error(`No proposal or approved source ${id}.`); process.exit(1) }
   const at = new Date().toISOString()
   if (cmd === 'approve') {
+    // the Wire reads https feeds only; anything else is refused here rather than approved and never read
+    const problem = approvalProblem(p)
+    if (problem) { console.error(`Not approved. ${problem}`); process.exit(1) }
     const name = rest.join(' ').trim() || p.name
     kv(['put', `${A}${id}`, JSON.stringify({ feed: p.feed, home: p.home || '', host: p.host || '', name, approvedAt: at, by: 'scripts/wire-sources.mjs', evidence: { count: p.count, runs: p.runs, pointedBy: p.pointedBy || [] } })])
     say(`Approved ${name} (${p.feed}). The next Commons Wire reads it.`)

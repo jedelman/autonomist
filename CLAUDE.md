@@ -159,10 +159,12 @@ agent on Claude Haiku 5.5. Jason Edelman's project, a sibling of Siren (`jedelma
     post and record it would have made, the pages as published, the email subscribers would have got (never sent; the
     steward's page can download it or email it to the steward alone), the notes behind a digest, and the spend. Requested from
     the steward's page or `node scripts/dry-run.mjs request [digest,questions|dream|notes|wire|all]` (`dryrun:request`, taken
-    by the next five-minute run, one at a time); fetched with `node scripts/dry-run.mjs fetch latest --wait` into
+    by the next five-minute run, one at a time; `all` is every daily pipeline, and Commons Wire runs only when it's
+    named, `dryWants`); fetched with `node scripts/dry-run.mjs fetch latest --wait` into
     `dry-runs/<id>/` (git-ignored). `BOT_DRY` names scheduled pipelines that run dry daily until taken out: `digest`
     makes the 13:07 digest and its feed questions an artifact instead of a publication; `wire` does the same for the
-    week's Commons Wire, on its day. A dry run never replaces a pipeline that isn't listed, and the real five-minute
+    week's Commons Wire, on its day. A dry Wire works to the cron's deadline as a real one does: the request is taken
+    before the run and its artifact stored after, so a run killed at the cron's wall would lose both. A dry run never replaces a pipeline that isn't listed, and the real five-minute
     work always runs first.
   - **Commons Wire** (Jason, 2026-12-15: "Commons-wire specifically should get rolled into autonomist as an additional
     publication focused on the academic and economic side", then "commons-wire should be an autonomist scheduled task",
@@ -173,13 +175,19 @@ agent on Claude Haiku 5.5. Jason Edelman's project, a sibling of Siren (`jedelma
     subjects (`WIRE_TOPICS`: commons governance, co-ops and limited equity, land trusts, housing finance and rents,
     public money, labor and ownership), never the day's news (the digest's job) or opinion with no study or data
     behind it. Weekly, on `BOT_WIRE_WEEKDAY_UTC` from `BOT_WIRE_HOUR_UTC`, a step after the digest in the hourly run,
-    started only when the digest left it time (else the next hour); off while the hour is empty, as it shipped.
+    started only when the digest left it time (else the next hour); off while the hour is empty, as it shipped. Every
+    Wire run, dry or not, gets the cron's deadline and doesn't start without seven minutes of it (`MIN_START`), so
+    nothing is counted or locked when it can't finish.
     - **Sources** (`wire-sources.js`): a reviewed list of research feeds (`WIRE_SOURCES`, each checked 2026-12-15: the
       feed answers, `--can` allows it, and whether its pages can be read or only its abstracts, `pages: false`; what was
       dropped and why is in a comment there), plus the ones the steward approved. No PDFs. Feeds are read by `feeds.js`
-      (RSS 2.0, Atom, RDF: title, link, abstract, date, DOI), through `fetchReadable` only.
+      (RSS 2.0, Atom, RDF: title, link, abstract, date, DOI), through `fetchReadable` only. A feed can be anyone's (the
+      run finds new ones), so its body is read from the stream only up to `MAX_FEED_BYTES` (`readCapped`; the rest is
+      cancelled, never downloaded), and its markup is scanned in one pass with `indexOf`, never with a pattern that
+      searches to the end again for each unclosed tag, comment or CDATA section.
     - **The run**, on the digest's pieces: the last seven days of items, each once by DOI and link, never one an
-      earlier Wire read (`wire:covered`); one call rates them against its subjects (`RANK_SYSTEM`), and code keeps
+      earlier Wire read (`wire:covered`); one call rates up to 150 of them, taken in turn from each source
+      (`roundRobin`, so a source listed last, an approved one, is never cut off), against its subjects (`RANK_SYSTEM`), and code keeps
       research of relevance 2 or more; up to `BOT_WIRE_ITEMS`, round-robin across sources, at most
       `BOT_WIRE_PER_SOURCE` each (`chooseArticles`); each read on its page where the publisher allows it, else the
       feed's abstract, which is then the only source text for it (`readItem`); notes whose passages code keeps only if
@@ -187,7 +195,9 @@ agent on Claude Haiku 5.5. Jason Edelman's project, a sibling of Siren (`jedelma
       (`resolveLinks`). Published only when `checkWire` passes, the digest's standard (`checkSynthesis`): quotations
       verbatim in an item read or a framework passage, from at least three items; every figure in what was read or
       the counts code writes (`wireBlock`); the five sections; no @handles. Written again once at most; a second
-      failure publishes nothing that week (`wire:failed:<day>`). Fact-checks (`checkClaims`) only with time to spare.
+      failure publishes nothing that week (`wire:failed:<day>`). A draft that fails with no time left to write it again
+      ends only that run, never the week: a later hour of its day tries afresh, within its three attempts. Fact-checks
+      (`checkClaims`) only with time to spare.
     - **The record:** an `org.jason-edelman.autonomist.journal` record with `kind: 'wire'` and `wire` (what each source
       gave; each item read, in full or from its abstract), at `/journal/<day>-wire-<title>/`, marked Commons Wire on
       `/journal/`, with "What Commons Wire read" written by code. Once only, as the digest: `once.js` (`startOnce`,
@@ -197,13 +207,16 @@ agent on Claude Haiku 5.5. Jason Edelman's project, a sibling of Siren (`jedelma
     - **New sources, by approval.** After publishing, with time to spare and no model call, `proposeSources` takes the
       research sites the items read link to (`researchLink`: a DOI, a paper's path, a research host; never a source it
       reads, a rejected one, a social site or a PDF), finds a feed the way a reader's app does (rel="alternate" on the
-      page, then the home page, then a few common paths), and proposes it only if robots.txt and Content-Signal allow
-      it, it parses, it has three items or more and its newest is under ninety days old. At most `BOT_WIRE_PROPOSE` a
-      run. A proposal (`wire:source:proposed:<id>`, six months) keeps its evidence: which items pointed to the site,
-      and a sample of the feed's titles; a host proposed again gains evidence without being fetched. The steward
-      decides with `node scripts/wire-sources.mjs list | approve <id> | reject <id>`: approved, it's read from the next
-      run (`wireSources`); rejected, it's never proposed again. Nothing proposed is read before then. The page and a
-      dry run's artifact list the run's proposals.
+      page, then the home page, then a few common paths, those two over https), and proposes it only if it's an https
+      feed, robots.txt and Content-Signal allow it, it parses, it has three items or more and its newest is under
+      ninety days old. At most `BOT_WIRE_PROPOSE` a run. A proposal (`wire:source:proposed:<id>`, six months) keeps its
+      evidence: which items pointed to the site, and the feed's title and a sample of its items; a host proposed again
+      gains evidence without being fetched. The steward decides with `node scripts/wire-sources.mjs list | approve
+      <id> | reject <id>`: approved, it's read from the next run (`wireSources`); rejected, it's never proposed again;
+      an http feed is refused (`approvalProblem`), since the Wire reads https only. Nothing proposed is read before
+      then. A proposal is unreviewed, so the record, the page and the email name it only by its host (read by code
+      from its address) and how many items pointed to it; its feed's own title and items stay in KV for the steward,
+      and in a dry run's artifact.
   - **Questions on its own feed** (Jason: "Problem posing questions on it's own feed!"; `questions.js`): at each of
     `BOT_QUESTION_HOURS_UTC`, one post about one more story from the day's digest (never the same story twice a day;
     the lead story is left to the digest's own post when there are more than two): a sentence on what the articles

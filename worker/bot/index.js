@@ -67,7 +67,7 @@ export async function runBot(env, event, { pdsFetch, create } = {}) {
     await step('reflect', () => drainChatReflections({ env, kv, api, model }))
     await step('sweep', () => sweep(api, kv, setting(env.BOT_SWEEP_PER_TICK, 8, { min: 0, max: 40 }), now.getTime()))
     // a dry run someone asked for (the steward's page, or scripts/dry-run.mjs): after the real work, never instead of it
-    await step('dry-run', async () => maybeDryRun({ env, kv, api, model, now, shell: await shell() }))
+    await step('dry-run', async () => maybeDryRun({ env, kv, api, model, now, shell: await shell(), deadline: started + 12 * 60_000 }))
     // a question the steward put to it (scripts/consult.mjs), answered in its public run journal
     await step('consult', () => maybeConsult({ env, kv, api, model, now }))
   }
@@ -87,11 +87,12 @@ export async function runBot(env, event, { pdsFetch, create } = {}) {
     // the digest by email (newsletter.js): a published digest's broadcast, once; nothing without Resend's config
     await step('newsletter', () => sendNewsletter({ env, kv, now }))
     // Commons Wire, weekly (wire.js): on its weekday from BOT_WIRE_HOUR_UTC (empty: off), after the digest and only
-    // when the digest left time for it; otherwise the next hour of its day. BOT_DRY="wire" makes it a dry run.
+    // when the digest left time for it; otherwise the next hour of its day. BOT_DRY="wire" makes it a dry run, held to
+    // the same time and deadline.
     if (wireDue(env, now)) {
-      if (dry.has('wire')) await step('wire', async () => scheduledDry({ env, kv, api, model, what: 'wire', now, shell: await shell() }))
-      else if (Date.now() < started + 4 * 60_000) await step('wire', () => runWire({ env, kv, api, model, day, deadline: started + 12 * 60_000 }))
-      else console.log(JSON.stringify({ bot: 'wire', ok: true, result: { skipped: 'too late in this run; the next hour' } }))
+      if (Date.now() >= started + 4 * 60_000) console.log(JSON.stringify({ bot: 'wire', ok: true, result: { skipped: 'too late in this run; the next hour' } }))
+      else if (dry.has('wire')) await step('wire', async () => scheduledDry({ env, kv, api, model, what: 'wire', now, shell: await shell(), deadline: started + 12 * 60_000 }))
+      else await step('wire', () => runWire({ env, kv, api, model, day, deadline: started + 12 * 60_000 }))
     }
     // its email to its own list, once (nothing without WIRE_RESEND_SEGMENT_ID)
     await step('wire-newsletter', () => sendNewsletter({ env, kv, now, list: 'wire' }))

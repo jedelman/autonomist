@@ -84,8 +84,8 @@ export async function adminApi(req, env, path, json, fetchImpl = fetch) {
   if (req.method !== 'POST') return json({ error: 'Not found.' }, 404)
   if (path === '/api/admin/dry-run') {
     const what = String(body.what || 'digest,questions').split(',').map((x) => x.trim()).filter((x) => [...PIPELINES, 'all'].includes(x))
-    if (!what.length) return json({ error: `Say what to dry-run: ${PIPELINES.join(', ')} or all.` }, 400)
-    await kv.put('dryrun:request', JSON.stringify({ what: what.includes('all') ? 'all' : what.join(','), at: new Date().toISOString(), by: who }), { expirationTtl: 86400 })
+    if (!what.length) return json({ error: `Say what to dry-run: ${PIPELINES.join(', ')} or all (every daily pipeline: not wire).` }, 400)
+    await kv.put('dryrun:request', JSON.stringify({ what: [...new Set(what)].join(','), at: new Date().toISOString(), by: who }), { expirationTtl: 86400 })
     return json({ ok: true, note: 'Requested. The next five-minute run picks it up; a digest takes a few minutes more.' })
   }
   const preview = path.match(/^\/api\/admin\/dry-run\/([0-9A-Za-z-]{10,40})\/email$/)

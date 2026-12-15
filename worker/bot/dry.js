@@ -28,6 +28,13 @@ import { entryHtml, fillShell } from '../journal-pages.js'
 import { digestEmail, wireEmail, queueKey } from '../newsletter.js'
 
 export const PIPELINES = ['digest', 'questions', 'dream', 'notes', 'wire']
+// what "all" means: the daily pipelines. Commons Wire is a long run of its own, so it runs only when it's named.
+export const ALL = ['digest', 'questions', 'dream', 'notes']
+
+/** The pipelines a request names: a list or comma-separated string of PIPELINES, where "all" stands for ALL. */
+export function dryWants(what) {
+  return new Set(String(what || '').split(',').map((x) => x.trim()).flatMap((x) => (x === 'all' ? ALL : [x])).filter((x) => PIPELINES.includes(x)))
+}
 
 // Keys a dry run must not see, or it would stop where the real bot already finished today.
 const HIDE = /^(journal:(done|pending|lock|attempts|announce|announce-claim|posted):|wire:(done|pending|lock|attempts|failed|notes|newsletter):|dream:done:|question:\d|questions:stories:|digest:day:|bot:dream:unfolded$|answered:|newsletter:)/
@@ -110,10 +117,11 @@ async function spend(kv, day) {
 
 /**
  * Runs the named pipelines dry and stores what they produced. `what` is a list or comma-separated string of
- * PIPELINES, or "all". `shell` is the journal page's shell (from the built site), for rendering pages as published.
+ * PIPELINES, or "all" (dryWants). `shell` is the journal page's shell (from the built site), for rendering pages as
+ * published. `deadline` is the cron's: Commons Wire works to it, and doesn't start without the time to finish.
  */
-export async function runDry({ env, kv, api, model, what = 'digest,questions', now = new Date(), shell = '', fetch: f = fetch, id = `${now.toISOString().replace(/[:.]/g, '-')}` }) {
-  const wants = new Set(what === 'all' ? PIPELINES : String(what).split(',').map((x) => x.trim()).filter((x) => PIPELINES.includes(x)))
+export async function runDry({ env, kv, api, model, what = 'digest,questions', now = new Date(), shell = '', fetch: f = fetch, id = `${now.toISOString().replace(/[:.]/g, '-')}`, deadline = Date.now() + 11 * 60_000 }) {
+  const wants = dryWants(what)
   const day = now.toISOString().slice(0, 10)
   const dkv = dryKV(kv)
   const captured = { writes: [], posts: [] }
@@ -138,7 +146,7 @@ export async function runDry({ env, kv, api, model, what = 'digest,questions', n
   // every opted-in person's note as if a week had passed, so each is written; nothing is deleted in a dry run
   if (wants.has('notes')) await step('notes', () => runAcquaint({ env, kv: dkv, api: dapi, model, now: now.getTime() + 8 * 86400_000, fetch: f }))
   // the week's Commons Wire, whatever its weekday and hour (and whether or not it's switched on)
-  if (wants.has('wire')) await step('wire', () => runWire({ env, kv: dkv, api: dapi, model, day, now: now.getTime(), fetch: f }))
+  if (wants.has('wire')) await step('wire', () => runWire({ env, kv: dkv, api: dapi, model, day, now: now.getTime(), fetch: f, deadline }))
   const origin = (env.PUBLIC_ORIGIN || 'https://autonomist.jason-edelman.org').replace(/\/$/, '')
   const pages = {}
   // images the run would have stored, shown from the artifact itself
@@ -183,25 +191,25 @@ export async function runDry({ env, kv, api, model, what = 'digest,questions', n
 }
 
 /** A requested dry run, if one is waiting: taken once, and never two at a time. */
-export async function maybeDryRun({ env, kv, api, model, now = new Date(), shell = '' }) {
+export async function maybeDryRun({ env, kv, api, model, now = new Date(), shell = '', deadline }) {
   const req = await kv.get('dryrun:request', 'json')
   if (!req) return { none: true }
   if (await kv.get('dryrun:running')) return { waiting: 'a dry run is in progress' }
   await kv.delete('dryrun:request')
   await kv.put('dryrun:running', '1', { expirationTtl: 20 * 60 })
   try {
-    return await runDry({ env, kv, api, model, what: req.what || 'digest,questions', now, shell })
+    return await runDry({ env, kv, api, model, what: req.what || 'digest,questions', now, shell, ...(deadline ? { deadline } : {}) })
   } finally {
     await kv.delete('dryrun:running').catch(() => {})
   }
 }
 
 /** BOT_DRY's daily dry run of a scheduled pipeline, once a day. */
-export async function scheduledDry({ env, kv, api, model, what, now = new Date(), shell = '' }) {
+export async function scheduledDry({ env, kv, api, model, what, now = new Date(), shell = '', deadline }) {
   const key = `dryrun:scheduled:${now.toISOString().slice(0, 10)}:${what}`
   if (await kv.get(key)) return { skipped: 'already dry-run today' }
   await kv.put(key, 'pending', { expirationTtl: 3 * 86400 })
-  const r = await runDry({ env, kv, api, model, what, now, shell })
+  const r = await runDry({ env, kv, api, model, what, now, shell, ...(deadline ? { deadline } : {}) })
   await kv.put(key, r.dryRun, { expirationTtl: 3 * 86400 })
   return { scheduled: true, ...r }
 }

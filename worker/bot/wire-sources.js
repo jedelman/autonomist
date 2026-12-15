@@ -92,11 +92,22 @@ export const proposedSources = (kv) => readPrefix(kv, PROPOSED)
 export const approvedSources = (kv) => readPrefix(kv, APPROVED)
 export const rejectedSources = (kv) => readPrefix(kv, REJECTED)
 
+// The Wire reads https feeds only: a proposal is always one, and an approval of anything else is refused.
+const HTTPS = /^https:\/\/[^/?#\s]+/i
+
+/** Why a source can't be approved, in plain words, or '' if it can (scripts/wire-sources.mjs asks before approving). */
+export function approvalProblem(source) {
+  const feed = String(source?.feed || '')
+  if (!feed) return 'It has no feed address.'
+  if (!HTTPS.test(feed)) return `Its feed (${feed}) isn't an https address, and Commons Wire reads https feeds only.`
+  return ''
+}
+
 /** What a run reads: the reviewed list, then every source a person approved. Proposals are never read. */
 export async function wireSources(kv) {
   const approved = await approvedSources(kv).catch(() => [])
   const feeds = new Set(WIRE_SOURCES.map((s) => s.feed))
-  return [...WIRE_SOURCES, ...approved.filter((a) => /^https:\/\//.test(a.feed) && !feeds.has(a.feed)).map((a) => ({ name: String(a.name || hostOf(a.feed)).slice(0, 120), home: a.home || '', feed: a.feed, approved: a.id }))]
+  return [...WIRE_SOURCES, ...approved.filter((a) => !approvalProblem(a) && !feeds.has(a.feed)).map((a) => ({ name: String(a.name || hostOf(a.feed)).slice(0, 120), home: a.home || '', feed: a.feed, approved: a.id }))]
 }
 
 // Links that point at no publisher of research: social media, search, reference works, identifier hubs and file hosts.
@@ -142,7 +153,8 @@ export function candidateHosts(articles, { skip = new Set() } = {}) {
 export async function discoverFeed(refs, { fetch: f = fetch, cache = new Map(), now = Date.now(), fresh = 90, isKnown = () => false } = {}) {
   const tried = new Set()
   const check = async (feed) => {
-    if (tried.has(feed) || tried.size >= 6 || /comments\/feed|\/comments\b/i.test(feed) || isKnown(feed)) return null
+    // https only, so whatever it proposes can be approved and read
+    if (!HTTPS.test(feed) || tried.has(feed) || tried.size >= 6 || /comments\/feed|\/comments\b/i.test(feed) || isKnown(feed)) return null
     tried.add(feed)
     try {
       const fd = await readFeed(feed, { fetch: f, cache })
@@ -159,8 +171,9 @@ export async function discoverFeed(refs, { fetch: f = fetch, cache = new Map(), 
       return feedLinks(await pageText(res, 600_000), at)
     } catch { return [] }
   }
+  // the home page and the common paths are guesses, so they're tried over https whatever the item linked
   let origin
-  try { origin = new URL(refs[0]).origin } catch { return null }
+  try { origin = `https://${new URL(refs[0]).host}` } catch { return null }
   for (const page of [refs[0], `${origin}/`]) {
     for (const feed of (await offered(page)).slice(0, 2)) {
       const ok = await check(feed)

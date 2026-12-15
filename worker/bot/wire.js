@@ -34,9 +34,13 @@ import { queueKey } from '../newsletter.js'
 import { chooseArticles, readAll, noteAll, resolveLinks, withoutTargets, checkSynthesis } from './digest.js'
 import { startOnce, writePending, storeOnce } from './once.js'
 import { readFeed, paragraphLinks } from './feeds.js'
-import { wireSources, proposeSources } from './wire-sources.js'
+import { wireSources, proposeSources, hostOf } from './wire-sources.js'
 
 const DAY = 86400_000
+// items the ranking call sees at most, taken in turn from each source (roundRobin)
+const RANK_MAX = 150
+// time a run needs to start: a few minutes to gather, rank, read and take notes, and up to five for the synthesis
+const MIN_START = 7 * 60_000
 const n = (x) => Number(x).toLocaleString('en-US')
 
 export const WIRE_NAME = 'Commons Wire'
@@ -117,6 +121,19 @@ export async function gatherItems(sources, { fetch: f = fetch, cache = new Map()
   }
   const feeds = got.map((g) => ({ name: g.src.name, feed: g.src.feed, ok: g.ok, ...(g.ok ? { items: g.items.length } : { error: g.error }) }))
   return { items, feeds }
+}
+
+/**
+ * Items taken in turn from each source, each source's own order kept: the first of every source, then the second, and
+ * so on. A cap on how many are ranked then reaches every source, the approved ones (listed last) included.
+ */
+export function roundRobin(items) {
+  const bySource = new Map()
+  for (const it of items) bySource.set(it.source, [...(bySource.get(it.source) || []), it])
+  const queues = [...bySource.values()]
+  const out = []
+  for (let i = 0; out.length < items.length; i++) for (const q of queues) if (i < q.length) out.push(q[i])
+  return out
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -257,6 +274,8 @@ function wireMessage({ block, articles, used }) {
  * email is queued just before). `deadline` is the cron's: the synthesis starts only with time for it.
  */
 export async function runWire({ env, kv, api, model, day, fetch: f = fetch, now = Date.now(), deadline = Date.now() + 11 * 60_000 }) {
+  // the whole run fits inside its cron's deadline (a dry run's too), or it doesn't start: nothing is counted or locked
+  if (Date.now() > deadline - MIN_START) return { skipped: 'not enough time left in this run' }
   const keys = wireKeys(day)
   const start = await startOnce({ kv, keys, finish: (pending) => finishWire({ kv, api, day, pending }) })
   if (start.done) return { published: start.done }
@@ -269,11 +288,13 @@ export async function runWire({ env, kv, api, model, day, fetch: f = fetch, now 
     const { items, feeds } = await gatherItems(sources, { fetch: f, cache, now, covered })
     const opened = feeds.filter((x) => x.ok).length
     if (items.length < 3) return { skipped: `only ${items.length} new items this week`, feeds }
-    const listed = items.slice(0, 150)
+    const listed = roundRobin(items).slice(0, RANK_MAX)
     const list = listed.map((it, i) => `${i}. ${String(it.title).slice(0, 200)} | ${it.source} | ${String(it.date).slice(0, 10)} | ${String(it.abstract || '').slice(0, 300)}`).join('\n')
     const { data: rated } = await model.structured({ system: RANK_SYSTEM, user: list, schema: RANK_SCHEMA, effort: 'low', maxTokens: 12000 })
     const ranked = rankItems(rated.items, listed)
     if (ranked.length < 3) return { skipped: `only ${ranked.length} items of research on the Wire's subjects this week`, items: items.length }
+    // reading and notes only with time for them and the synthesis after
+    if (Date.now() > deadline - 6 * 60_000) return { skipped: 'out of time to read this run' }
     const { picks } = chooseItems(ranked, { max: setting(env.BOT_WIRE_ITEMS, 12, { min: 3, max: 20 }), perSource: setting(env.BOT_WIRE_PER_SOURCE, 3, { min: 1, max: 10 }) })
     const chosen = picks.flat().length
     const { articles: read } = await readAll(picks, f, { read: readItem })
@@ -308,8 +329,11 @@ export async function runWire({ env, kv, api, model, day, fetch: f = fetch, now 
     }
     if (!check) return { skipped: 'out of time for the synthesis this run' }
     if (check.problems.length) {
-      // written again once at most, and a draft that still fails publishes nothing this week: no later run tries again
-      const why = drafts > 1 ? 'the draft failed its checks twice' : 'the draft failed its checks'
+      // written again once at most: two drafts that fail publish nothing this week, and no later run tries again. One
+      // that failed with no time left to write it again ends only this run: a later hour of its day tries afresh,
+      // within its attempts (once.js)
+      if (drafts < 2) return { skipped: 'the draft failed its checks, with no time left to write it again this run', problems: check.problems.slice(0, 5) }
+      const why = 'the draft failed its checks twice'
       await kv.put(keys.stop, why, { expirationTtl: 3 * 86400 })
       return { skipped: why, problems: check.problems.slice(0, 5) }
     }
@@ -356,7 +380,9 @@ export async function publishWire({ env, kv, api, day, draft, check, counts, fee
       unread: counts.unread,
       sources: feeds.map((x) => ({ name: String(x.name).slice(0, 120), ok: Boolean(x.ok), ...(x.ok ? { items: Number(x.items) || 0 } : {}) })),
       reading: articles.map((a) => ({ url: a.url, title: String(a.title).slice(0, 300), source: String(a.outlet).slice(0, 120), ...(a.date ? { date: a.date.slice(0, 10) } : {}), ...(a.doi ? { doi: a.doi } : {}), topic: a.topic, read: a.read })),
-      ...(proposed.length ? { proposed: proposed.map((p) => ({ id: p.id, name: String(p.name || p.host).slice(0, 120), feed: p.feed, pointedBy: Number(p.pointedBy?.length || 0) })) } : {}),
+      // a proposal is unreviewed: public only by its host, read by code from its address, and how many items read
+      // pointed to it. Its feed's own title and items stay in KV for the steward (scripts/wire-sources.mjs).
+      ...(proposed.length ? { proposed: proposed.map((p) => ({ host: hostOf(p.feed), pointedBy: Number(p.count) || 0 })).filter((p) => p.host) } : {}),
     },
     ...(check.pull ? { pull: check.pull } : {}),
     sources: [...new Set([...articles.map((a) => a.url), ...check.frameworkUrls, ...(check.claims || []).flatMap((c) => c.sources.map((x) => x.url))])],

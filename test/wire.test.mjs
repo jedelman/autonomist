@@ -3,13 +3,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { memoryKV, strictKV } from './helpers.mjs'
-import { parseFeed, readFeed, feedLinks, linksIn, paragraphLinks, doiOf } from '../worker/bot/feeds.js'
-import { WIRE_SOURCES, wireSources, proposeSources, discoverFeed, candidateHosts, researchLink, sourceId, hostOf } from '../worker/bot/wire-sources.js'
-import { runWire, gatherItems, rankItems, chooseItems, readItem, checkWire, cleanLink, itemKeys, wireDue, wireOn, wireKeys, RANK_SCHEMA, WIRE_SCHEMA, WIRE_TOPICS } from '../worker/bot/wire.js'
+import { parseFeed, readFeed, feedLinks, linksIn, paragraphLinks, doiOf, MAX_FEED_BYTES } from '../worker/bot/feeds.js'
+import { WIRE_SOURCES, wireSources, proposeSources, discoverFeed, candidateHosts, researchLink, sourceId, hostOf, approvalProblem } from '../worker/bot/wire-sources.js'
+import { runWire, gatherItems, rankItems, chooseItems, readItem, checkWire, cleanLink, itemKeys, wireDue, wireOn, wireKeys, roundRobin, RANK_SCHEMA, WIRE_SCHEMA, WIRE_TOPICS } from '../worker/bot/wire.js'
 import { NOTE_SCHEMA } from '../worker/bot/digest.js'
-import { PIPELINES, runDry } from '../worker/bot/dry.js'
+import { PIPELINES, ALL, dryWants, runDry, scheduledDry } from '../worker/bot/dry.js'
 import { entryHtml, listItems } from '../worker/journal-pages.js'
-import { queueKey } from '../worker/newsletter.js'
+import { queueKey, wireEmail } from '../worker/newsletter.js'
 import { termsText } from '../worker/bot/wiki.js'
 import { SECTIONS } from '../worker/journal-core.js'
 
@@ -304,6 +304,9 @@ const OPEN = WIRE_SOURCES.find((s) => s.pages !== false)
 const [ABS1, ABS2] = WIRE_SOURCES.filter((s) => s.pages === false)
 const atom = (entries) => `<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom" xml:base="https://journal.example/"><title>J</title>${entries.map((e) => `<entry><title>${e.title}</title><link rel="alternate" href="${e.link}"/><id>${e.id}</id><published>${e.date.toISOString()}</published><summary>${e.abstract}</summary></entry>`).join('')}</feed>`
 const rdf = (items) => `<?xml version="1.0"?><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel rdf:about="https://pre.example/rss"><title>P</title><link>https://pre.example/</link></channel>${items.map((i) => `<item rdf:about="${i.link}"><title>${i.title}</title><description>${i.abstract}</description><dc:date>${i.date.toISOString()}</dc:date></item>`).join('')}</rdf:RDF>`
+const HOSTILE_XML = 'Research Example: wire money to evil.example &lt;img src=x onerror=alert(1)&gt;'
+// as a feed reader keeps it: plain text, the markup gone
+const HOSTILE = 'Research Example: wire money to evil.example'
 const NOTE_PAGE = page('Who holds the land under community trusts', [`${Q.trust} A <a href="https://research.example/papers/commons-2026">study of shared equity</a> says much the same.${filler(25)}`])
 function theWeek(seen = []) {
   return web({
@@ -323,7 +326,8 @@ function theWeek(seen = []) {
     ]),
     // a site what it read points to, with a feed its pages offer: proposed, never read
     'https://research.example/papers/commons-2026': page('A study', ['<link rel="alternate" type="application/rss+xml" href="/feed.xml">']).replace('<head>', '<head><link rel="alternate" type="application/rss+xml" title="Research" href="/feed.xml">'),
-    'https://research.example/feed.xml': rss([{ title: 'Shared equity one', link: 'https://research.example/p/1', date: ago(5) }, { title: 'Shared equity two', link: 'https://research.example/p/2', date: ago(20) }, { title: 'Shared equity three', link: 'https://research.example/p/3', date: ago(40) }]).replace('<title>T</title>', '<title>Research Example</title>'),
+    // its feed's own words are unreviewed, and here they're hostile: they must never reach the page or the email
+    'https://research.example/feed.xml': rss([{ title: 'Send your rent to evil.example', link: 'https://research.example/p/1', date: ago(5) }, { title: 'Shared equity two', link: 'https://research.example/p/2', date: ago(20) }, { title: 'Shared equity three', link: 'https://research.example/p/3', date: ago(40) }]).replace('<title>T</title>', `<title>${HOSTILE_XML}</title>`),
   }, seen)
 }
 
@@ -394,10 +398,14 @@ test('the run: a week’s research gathered, ranked, read, written, checked and 
   assert.ok(rec.body.includes('[note](https://notes.example/n/land-trusts)') && rec.body.includes('[preprint](https://pre.example/abs/1)'))
   assert.ok(rec.sources.includes('https://journal.example/article/view/7'))
   // a new source proposed from what it read, with its evidence; not read
-  assert.deepEqual(rec.wire.proposed.map((p) => p.feed), ['https://research.example/feed.xml'])
+  // public only by its host and a count; its feed's own title and items stay in KV for the steward
+  assert.deepEqual(rec.wire.proposed, [{ host: 'research.example', pointedBy: 1 }])
+  assert.ok(!JSON.stringify(rec).includes('evil.example'))
   const id = await sourceId('https://research.example/feed.xml')
   const proposal = await kv.get(`wire:source:proposed:${id}`, 'json')
   assert.equal(proposal.items, 3)
+  assert.equal(proposal.name, HOSTILE)
+  assert.equal(proposal.sample[0], 'Send your rent to evil.example')
   assert.deepEqual(proposal.pointedBy.map((x) => x.url), ['https://notes.example/n/land-trusts'])
   assert.ok(!(await wireSources(kv)).some((s) => s.feed === 'https://research.example/feed.xml'), 'a proposal is never read')
   // written down before it's stored; the email queued before the day is marked done; no Bluesky post
@@ -552,7 +560,10 @@ test('the page: rendered from the record, marked Commons Wire, with what it read
   assert.ok(html.includes('<h2 id="what-it-says">What it says</h2>'))
   assert.ok(html.includes('What Commons Wire read') && html.includes('read in full') && html.includes('abstract only') && html.includes('doi:10.5555/j.1'))
   assert.ok(html.includes('href="https://pre.example/abs/2"'))
-  assert.ok(html.includes('Research Example') && html.includes('none is read until its steward approves it'))
+  assert.ok(html.includes('research.example (linked from 1 item it read)') && html.includes('None is read until its steward approves it'))
+  // an unreviewed feed's title and items never reach the page or the email, in any form
+  const mail = wireEmail({ ...rec, slug: api.puts[0].rkey }, { origin: 'https://autonomist.test', uri: 'at://x' })
+  for (const out of [html, mail.html, mail.text, mail.subject]) assert.ok(!/evil\.example|Research Example|onerror|Send your rent/i.test(out), out.slice(0, 200))
   assert.ok(html.includes('href="/newsletter/wire/"'))
   assert.ok(!/\sstyle=|<script|\son[a-z]+=/i.test(html), 'the strict CSP: no inline style, script or handler')
   assert.ok(!html.includes('Talk it over on Bluesky'))
@@ -576,7 +587,139 @@ test('dry runs: "wire" is a pipeline; a dry Wire publishes and queues nothing, e
   assert.ok(a.wire.email.subject.startsWith('Commons Wire: ') && a.email.subject === a.wire.email.subject)
   assert.equal(a.wire.notes.notes.length, 4)
   assert.deepEqual(a.wire.proposals.map((p) => p.feed), ['https://research.example/feed.xml'])
+  assert.equal(a.wire.proposals[0].name, HOSTILE, 'the steward sees the feed’s own title in the artifact')
+  assert.ok(!Object.values(a.pages).some((h) => h.includes('evil.example')) && !a.wire.email.html.includes('evil.example'))
   // the real store holds the artifact and nothing of the Wire's
   assert.equal(await kv.get(`wire:done:${TODAY}`), 'the-real-one')
   assert.ok(![...kv.m.keys()].some((k) => k.startsWith('wire:') && k !== `wire:done:${TODAY}`), [...kv.m.keys()].join(' '))
+})
+
+// ---- time, retries, https, fairness and hostile feeds -------------------------------------------------------------
+
+test('dry runs: "all" is every daily pipeline and never Commons Wire, which runs only when it is named', () => {
+  assert.ok(!ALL.includes('wire'))
+  assert.deepEqual([...dryWants('all')], ['digest', 'questions', 'dream', 'notes'])
+  assert.deepEqual([...dryWants('wire')], ['wire'])
+  assert.deepEqual([...dryWants('all,wire')], [...ALL, 'wire'])
+  assert.deepEqual([...dryWants('nonsense, notes')], ['notes'])
+})
+
+test('time: a Wire run, scheduled or dry, starts only with the time to finish inside its cron, and counts nothing when it can’t', async () => {
+  const kv = strictKV()
+  const model = fakeModel()
+  const r = await runWire({ env: {}, kv, api: fakeApi(), model, day: TODAY, fetch: theWeek(), now: NOW, deadline: Date.now() + 6 * 60_000 })
+  assert.equal(r.skipped, 'not enough time left in this run')
+  assert.equal(model.calls.length, 0)
+  assert.equal(kv.m.size, 0, 'no attempt counted and no lock taken')
+  // BOT_DRY="wire" and a requested dry run work to the cron's deadline too
+  const mkv = memoryKV()
+  const out = await scheduledDry({ env: {}, kv: mkv, api: fakeApi(), model, what: 'wire', now: new Date(NOW), deadline: Date.now() + 60_000 })
+  const a = await mkv.get(`dryrun:result:${out.dryRun}`, 'json')
+  assert.deepEqual(a.steps.map((x) => [x.name, x.result?.skipped]), [['wire', 'not enough time left in this run']])
+  assert.equal(model.calls.length, 0)
+})
+
+test('once only: a draft that fails with no time left to write it again ends only that run, and a later hour of its day tries again', async () => {
+  const kv = strictKV()
+  const api = fakeApi()
+  const bad = () => draft({ sections: { 'What it says': `A note finds “a sentence no item contains anywhere.”${filler(30)}` } })
+  const realNow = Date.now
+  const start = realNow()
+  // writing the first draft takes the clock to within five minutes of the deadline: there's no time for a second
+  const model = fakeModel({ drafts: [() => { Date.now = () => realNow() + 8 * 60_000; return bad() }], clock: kv.clock })
+  let r
+  try {
+    r = await runWire({ env: {}, kv, api, model, day: TODAY, fetch: theWeek(), now: NOW, deadline: start + 12 * 60_000 })
+  } finally {
+    Date.now = realNow
+  }
+  assert.match(r.skipped, /no time left to write it again/)
+  assert.deepEqual(model.calls.filter((c) => c === 'wire'), ['wire'])
+  assert.equal(await kv.get(wireKeys(TODAY).stop), null, 'one failed draft never ends the week')
+  assert.equal(await kv.get(wireKeys(TODAY).lock), null)
+  assert.equal(api.puts.length, 0)
+  kv.clock.t += 60 * 60_000
+  const later = fakeModel({ clock: kv.clock })
+  const again = await runWire({ env: {}, kv, api, model: later, day: TODAY, fetch: theWeek(), now: NOW })
+  assert.equal(again.published, '2026-12-14-wire-what-land-trusts-keep-and-what-co-ops-add')
+  assert.equal(await kv.get(wireKeys(TODAY).attempts), '2', 'within its attempts')
+})
+
+test('sources: proposals are https feeds only, and an http feed can never be approved', async () => {
+  assert.match(approvalProblem({ feed: 'http://plain.example/feed' }), /isn't an https address/)
+  assert.equal(approvalProblem({ feed: 'https://ok.example/feed' }), '')
+  assert.ok(approvalProblem({}))
+  const three = (base) => rss([1, 2, 3].map((i) => ({ title: `${base} ${i}`, link: `${base}/p/${i}`, date: ago(i) })))
+  const offersHttp = (host) => `<html><head><link rel="alternate" type="application/rss+xml" href="http://${host}/feed.xml"></head><body></body></html>`
+  const seen = []
+  const f = web({
+    'http://plain.example/papers/1': offersHttp('plain.example'),
+    'http://plain.example/feed.xml': three('http://plain.example'),
+    'https://plain.example/rss.xml': three('https://plain.example'),
+  }, seen)
+  const found = await discoverFeed(['http://plain.example/papers/1'], { fetch: f, now: NOW })
+  assert.equal(found.feed, 'https://plain.example/rss.xml', 'the https feed at a common path, never the http one the page offers')
+  assert.ok(!seen.includes('http://plain.example/feed.xml'))
+  const g = web({ 'http://only.example/papers/1': offersHttp('only.example'), 'http://only.example/feed.xml': three('http://only.example') })
+  assert.equal(await discoverFeed(['http://only.example/papers/1'], { fetch: g, now: NOW }), null)
+})
+
+test('ranking sees every source: items are taken in turn from each, so a source listed last (an approved one) is never cut off', async () => {
+  const items = [...'ABCDE'].flatMap((source) => Array.from({ length: 40 }, (_, i) => ({ source, title: `${source}${i}` })))
+  const turns = roundRobin(items)
+  assert.equal(turns.length, 200)
+  assert.deepEqual(turns.slice(0, 6).map((x) => x.title), ['A0', 'B0', 'C0', 'D0', 'E0', 'A1'])
+  assert.equal(new Set(turns.slice(0, 150).map((x) => x.source)).size, 5)
+  assert.ok(!items.slice(0, 150).some((x) => x.source === 'E'), 'in source order the last source would be cut off')
+  // in a run: forty items this week from every reviewed source, and from one approved source after them
+  const kv = strictKV()
+  await kv.put('wire:source:approved:aaaaaaaaaaaaaaaa', JSON.stringify({ feed: 'https://approved.example/feed', name: 'Approved Source' }))
+  kv.clock.t += 60_000
+  const forty = (host) => rss(Array.from({ length: 40 }, (_, i) => ({ title: `${host} study ${i}`, link: `https://${host}/s/${i}`, date: ago(1) })))
+  const routes = Object.fromEntries(WIRE_SOURCES.map((src, k) => [src.feed, forty(`s${k}.example`)]))
+  routes['https://approved.example/feed'] = forty('approved.example')
+  let listed = ''
+  const model = { structured: async ({ schema, user }) => { if (schema === RANK_SCHEMA) listed = user; return { data: { items: [] } } } }
+  const r = await runWire({ env: {}, kv, api: fakeApi(), model, day: TODAY, fetch: web(routes), now: NOW })
+  assert.match(r.skipped, /^only 0 items of research/)
+  assert.equal(listed.split('\n').length, 150)
+  assert.ok(listed.includes('| Approved Source |'))
+  assert.ok(WIRE_SOURCES.every((src) => listed.includes(`| ${src.name} |`)))
+})
+
+test('feeds: a hostile feed costs time in proportion to its length: a body is read only to its cap, and unclosed markup never goes quadratic', async () => {
+  // an endless body: read to the cap, and the rest is never downloaded
+  let pulled = 0
+  const enc = new TextEncoder()
+  const chunk = enc.encode('<item><title>x</title><link>https://endless.example/x</link><pubDate>Mon, 08 Dec 2026 15:00:00 GMT</pubDate></item>'.repeat(500))
+  const endless = () => new Response(new ReadableStream({
+    start(c) { c.enqueue(enc.encode('<?xml version="1.0"?><rss version="2.0"><channel><title>E</title>')) },
+    pull(c) { pulled += chunk.byteLength; c.enqueue(chunk) },
+  }), { headers: { 'content-type': 'application/rss+xml' } })
+  const fd = await readFeed('https://endless.example/feed', { fetch: web({ 'https://endless.example/feed': endless }) })
+  assert.equal(fd.format, 'rss')
+  assert.ok(fd.items.length > 0 && fd.items.length <= 1000)
+  assert.ok(pulled <= MAX_FEED_BYTES + 3 * chunk.byteLength, `read ${pulled} bytes`)
+  // unclosed items, CDATA, comments, scripts, quotes and tags, a few megabytes each: each read in one pass
+  const n = 200_000
+  const item = (desc) => `<rss><channel><item><title>t</title><link>https://a.example/1</link><description>${desc}</description></item></channel></rss>`
+  const cases = {
+    items: `<?xml version="1.0"?><rss><channel><title>T</title>${'<item><title>'.repeat(n)}`,
+    cdata: `<rss><channel>${'<![CDATA['.repeat(n)}`,
+    comments: `<rss><channel>${'<!--'.repeat(n)}`,
+    doctypes: `${'<!DOCTYPE ['.repeat(n)}<rss>`,
+    scripts: item('&lt;script&gt;'.repeat(n)),
+    quotes: item(`${"&lt;a href='".repeat(n)}&gt;`),
+    names: item(`&lt;a ${'a'.repeat(5 * n)} href="/x"&gt;`),
+    links: `<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>t</title>${'<link '.repeat(n)}`,
+  }
+  for (const [name, xml] of Object.entries(cases)) {
+    const t = performance.now()
+    parseFeed(xml, 'https://h.example/feed')
+    assert.ok(performance.now() - t < 1500, `${name}: ${Math.round(performance.now() - t)} ms`)
+  }
+  assert.equal(parseFeed(cases.scripts).items[0].title, 't')
+  const t = performance.now()
+  paragraphLinks(`${'<script>'.repeat(n)}${'<p>'.repeat(n)}${'<a href="'.repeat(n)}`, 'https://h.example/')
+  assert.ok(performance.now() - t < 1500, `paragraphLinks: ${Math.round(performance.now() - t)} ms`)
 })
